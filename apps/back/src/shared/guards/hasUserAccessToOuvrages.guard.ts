@@ -1,4 +1,12 @@
-import { CanActivate, type ExecutionContext, ForbiddenException, Injectable, LOG_LEVELS } from '@nestjs/common';
+import {
+  CanActivate,
+  type ExecutionContext,
+  ForbiddenException,
+  HttpStatus,
+  Injectable,
+  LOG_LEVELS,
+} from '@nestjs/common';
+import { NO_AUTHORIZED_OUVRAGES } from '@lib/shared';
 import { MasaProvider } from '@masa/masa.provider';
 import { LoggerService } from '@shared/logger/logger.service';
 import { CustomRequest } from '@shared/constants/customRequest';
@@ -38,7 +46,12 @@ export class HasUserAccessToOuvragesGuard implements CanActivate {
 
     if (authorizedSteuCdas.length === 0 && authorizedSclCdas.length === 0) {
       this.logger.warn('User has no authorized ouvrages', { itvCdn, intervenantSiret: intervenant.intervenantSiret });
-      throw new ForbiddenException('User has no authorized ouvrages');
+      throw new ForbiddenException({
+        statusCode: HttpStatus.FORBIDDEN,
+        message: 'User has no authorized ouvrages',
+        error: 'Forbidden',
+        code: NO_AUTHORIZED_OUVRAGES,
+      });
     }
 
     request.authorizedSteuCdas = authorizedSteuCdas;

@@ -15,7 +15,6 @@ import type { MasaModel } from '@dossier/masa/masa.model';
 import { S3 } from '@s3/s3';
 import { AgentVerseauClient } from '@infra/agentVerseauClient/agentVerseauClient';
 import { AgenceEauClient } from '@infra/agenceEauClient/agenceEauClient';
-import { LanceleauGateway } from '@referentiel/lanceleau/lanceleau.gateway';
 import { RapportPdfGeneratorService } from '@dossier/rapport/rapportPdfGenerator.service';
 import { MasaProvider } from '@masa/masa.provider';
 import { NotificationGateway } from '@notification/notification.gateway';
@@ -29,14 +28,14 @@ import { ControleSandreUploadProcessorService } from './controleSandre/controle-
 import { ControleSandrePollProcessorService } from './controleSandre/controle-sandre-poll.processor.service';
 import { SftpAgentVerseauProcessorService } from './sftp/sftpAgentVerseauProcessor.service';
 import { DiffusionRapportProcessorService } from './diffusionRapport/diffusionRapportProcessor.service';
-import { parseScenarioAssainissementXml, addNameTagToXml } from '@lib/parser';
+import { parseScenarioAssainissementXml, setContactInXml } from '@lib/parser';
 
 jest.mock('@lib/parser', () => {
   const actual = jest.requireActual<typeof import('@lib/parser')>('@lib/parser');
   return {
     ...actual,
     parseScenarioAssainissementXml: jest.fn(actual.parseScenarioAssainissementXml),
-    addNameTagToXml: jest.fn(actual.addNameTagToXml),
+    setContactInXml: jest.fn(actual.setContactInXml),
   };
 });
 
@@ -102,11 +101,16 @@ describe('Downstream jobs trust upstream antivirus scanning', () => {
       queue,
       logger,
     );
-    const lanceleau = createMock<LanceleauGateway>();
-    lanceleau.findOrionContactByEmail.mockResolvedValue({ nom: 'Doe', prenom: 'John' });
-    const sftp = new SftpAgentVerseauProcessorService(agent, s3, logger, depots, lanceleau);
     const masaProvider = createMock<MasaProvider>();
+    masaProvider.findAgentByOrionLogin.mockResolvedValue({
+      principalIdentifiant: 1000,
+      intervenantId: 100,
+      nom: 'Doe',
+      prenom: 'John',
+      mail: 'contact-ag@example.com',
+    });
     masaProvider.findAgenceEauNomBySteuCode.mockResolvedValue('SEINE-NORMANDIE');
+    const sftp = new SftpAgentVerseauProcessorService(agent, s3, logger, depots, masaProvider);
     const masaGateway = createMock<MasaGateway>();
     masaGateway.findById.mockResolvedValue(createMock<MasaModel>({ numeroDepotVerseau1: '1234' }));
     const diffusion = new DiffusionRapportProcessorService(
@@ -125,7 +129,7 @@ describe('Downstream jobs trust upstream antivirus scanning', () => {
     jest
       .mocked(parseScenarioAssainissementXml)
       .mockResolvedValue({ ouvrages: [{ cdOuvrageDepollution: 'STEU1' }], systemesCollecte: [] } as never);
-    jest.mocked(addNameTagToXml).mockReturnValue('<root/>');
+    jest.mocked(setContactInXml).mockReturnValue('<root/>');
     sandre.getLegacyValidationResult.mockResolvedValue({
       ACQ: { AccuseReception: { Acceptation: '2' } },
     } as SandreValidationResult);
