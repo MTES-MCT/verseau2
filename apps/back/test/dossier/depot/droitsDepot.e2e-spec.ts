@@ -29,7 +29,7 @@ import { UserRepository } from '@user/user.repository';
 import { LoggerService } from '@shared/logger/logger.service';
 import { LoggerServiceMock } from '@shared/logger/logger.mock';
 import { startPostgresContainer, getPostgresConnectionUri } from '../../testcontainer.config';
-import { createReferentielDataset } from '../../createReferentielDataset';
+import { createReferentielDataset, seedAg, seedOrionCredentials } from '../../createReferentielDataset';
 import {
   seedUserWithDroits,
   seedUserExpertBassin,
@@ -148,6 +148,28 @@ describe('DroitsDepotService (e2e)', () => {
         });
       },
     );
+
+    it.each([
+      ['Marc.Dupont@mail.com', 'marc.dupont@mail.com'],
+      ['marc.dupont@mail.com', 'Marc.Dupont@mail.com'],
+    ])('autorise le claim %s avec le login Orion %s', async (claimEmail, orionLogin) => {
+      await seedUserWithDroits(dataSource, { ...TEST_USER, email: orionLogin });
+
+      await expect(droitsUserService.resolveVerseauAccess(claimEmail)).resolves.toEqual({
+        itvCdn: TEST_USER.itvCdn,
+        isExpertNational: false,
+      });
+      await expect(lanceleauRepository.findSiretByEmail(claimEmail)).resolves.toBe(TEST_USER.itvRfa);
+    });
+
+    it('signale DUPLICATE_LOGIN si le login correspond à plusieurs lignes après jointure', async () => {
+      await seedUserWithDroits(dataSource, TEST_USER);
+      await seedOrionCredentials(dataSource, 2000, 'contact@example.com', 'Test@Example.com');
+      await seedAg(dataSource, 2000, 200);
+
+      await expect(droitsUserService.resolveVerseauAccess(TEST_USER.email)).rejects.toThrow('DUPLICATE_LOGIN');
+      await expect(lanceleauRepository.findSiretByEmail(TEST_USER.email)).rejects.toThrow('DUPLICATE_LOGIN');
+    });
 
     it('ne se rabat pas sur mail quand login_lb ne correspond pas', async () => {
       await seedUserWithDroits(dataSource, {

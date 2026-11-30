@@ -92,12 +92,13 @@ export class LanceleauRepository implements LanceleauGateway {
   }
 
   async findAgentByOrionLogin(orionLogin: string): Promise<Agent | null> {
-    const ag = await this.agRepository
-      .createQueryBuilder('ag')
-      .innerJoin(OrionCredentialsEntity, 'oc', 'ag.pr_cdn = oc.pr_cdn')
-      .where('TRIM(oc.login_lb) = :orionLogin', { orionLogin: orionLogin.trim() })
-      .getOne();
+    const { raw, entities } = await this.buildAgentByOrionLoginQuery(orionLogin).getRawAndEntities();
 
+    // TypeORM peut regrouper plusieurs lignes jointes sous la même entité AG.
+    if (raw.length > 1) {
+      throw new Error('DUPLICATE_LOGIN');
+    }
+    const [ag] = entities;
     if (!ag) {
       return null;
     }
@@ -148,13 +149,22 @@ export class LanceleauRepository implements LanceleauGateway {
   }
 
   async findSiretByEmail(email: string): Promise<string | null> {
-    const row = await this.itvRepository
-      .createQueryBuilder('itv')
+    // Un agent sans intervenant doit aussi compter dans la détection d'un login ambigu.
+    const rows = await this.buildAgentByOrionLoginQuery(email)
+      .leftJoin(ItvEntity, 'itv', 'itv.itv_cdn = ag.itv_cdn')
       .select('itv.itv_rfa', 'itvRfa')
-      .innerJoin(AgEntity, 'ag', 'ag.itv_cdn = itv.itv_cdn')
-      .innerJoin(OrionCredentialsEntity, 'oc', 'oc.pr_cdn = ag.pr_cdn')
-      .where('TRIM(oc.login_lb) = :email', { email: email.trim() })
-      .getRawOne<{ itvRfa: string | null }>();
-    return row?.itvRfa ?? null;
+      .getRawMany<{ itvRfa: string | null }>();
+    if (rows.length > 1) {
+      throw new Error('DUPLICATE_LOGIN');
+    }
+    return rows[0]?.itvRfa ?? null;
+  }
+
+  private buildAgentByOrionLoginQuery(orionLogin: string) {
+    return this.agRepository
+      .createQueryBuilder('ag')
+      .innerJoin(OrionCredentialsEntity, 'oc', 'ag.pr_cdn = oc.pr_cdn')
+      .where('LOWER(TRIM(oc.login_lb)) = LOWER(:orionLogin)', { orionLogin: orionLogin.trim() })
+      .limit(2);
   }
 }
