@@ -194,6 +194,25 @@ describe('IndicateursController (e2e) - Caching', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
+  it('/indicateurs/steu (GET) - should return a specific 403 if the user no longer has authorized ouvrages', async () => {
+    const query = '/indicateurs/steu?page=2&pageSize=10';
+    const cachedPage = { data: [indicateurSteu], total: 11, page: 2, pageSize: 10 };
+    const spy = jest.spyOn(indicateursService, 'getIndicateursSteu').mockResolvedValueOnce(cachedPage);
+
+    await request(app.getHttpServer()).get(query).set('Cookie', ['access_token=token-user-1']).expect(200, cachedPage);
+
+    jest.spyOn(masaProvider, 'findVSteuSclItvByItvRfa').mockResolvedValue([]);
+
+    await request(app.getHttpServer()).get(query).set('Cookie', ['access_token=token-user-1']).expect(403, {
+      statusCode: 403,
+      message: 'User has no authorized ouvrages',
+      error: 'Forbidden',
+      code: 'NO_AUTHORIZED_OUVRAGES',
+    });
+
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
   it('/indicateurs/steu (GET) - should call twice the service if cache is cleared', async () => {
     const spy = jest.spyOn(indicateursService, 'getIndicateursSteu').mockResolvedValue(emptyPaginatedResponse);
 

@@ -13,6 +13,8 @@ export function IndicateursTable() {
   const [currentPage, setCurrentPage] = useState(1);
   const { data, isLoading, isFetching, error } = useIndicateursSteu({ page: currentPage, pageSize: PAGE_SIZE });
   const indicateurs = data?.data ?? [];
+  const isEmpty = data?.data.length === 0;
+  const annee = indicateurs[0]?.annee;
   const total = data?.total ?? 0;
   const totalPages = Math.ceil(total / PAGE_SIZE);
 
@@ -85,7 +87,8 @@ export function IndicateursTable() {
         <div className="fr-col">
           <h2 className="fr-h4 fr-mb-0">Principaux indicateurs</h2>
           <h3 className="fr-h6 fr-mb-0">
-            Évaluation des conformités station et système de collecte - année {indicateurs?.[0]?.annee}
+            Évaluation des conformités station et système de collecte
+            {annee && ` - année ${annee}`}
           </h3>
         </div>
         <div className="fr-col-auto">
@@ -102,11 +105,14 @@ export function IndicateursTable() {
         headers={headers}
         data={tableData}
         isFetching={isFetching && !isLoading}
-        pageSize={PAGE_SIZE}
+        pageSize={isEmpty ? 0 : PAGE_SIZE}
         rowHeight="two-lines"
         headerHeight="two-lines"
         noCaption
       />
+      <p role="status" className={fr.cx('fr-mb-0')}>
+        {isEmpty && 'Aucune donnée à afficher.'}
+      </p>
 
       {totalPages > 1 && (
         <div className="fr-mt-4w">
