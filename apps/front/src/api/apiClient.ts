@@ -120,7 +120,12 @@ export async function apiCall<R extends RouteDefinition>(
 
   if (!response.ok) {
     const message = await response.text().catch(() => response.statusText);
-    throw new ApiError(`${route.method} ${path} failed: ${message}`, response.status, response.statusText);
+    throw new ApiError(
+      `${route.method} ${path} failed: ${message}`,
+      response.status,
+      response.statusText,
+      parseApiErrorCode(message),
+    );
   }
 
   const responseBody = await response.text();
@@ -140,6 +145,19 @@ export async function apiCall<R extends RouteDefinition>(
   } catch {
     throw new ApiError(`${route.method} ${path} returned malformed JSON`, response.status, response.statusText);
   }
+}
+
+function parseApiErrorCode(body: string): string | undefined {
+  try {
+    const payload: unknown = JSON.parse(body);
+    if (typeof payload === 'object' && payload !== null && 'code' in payload && typeof payload.code === 'string') {
+      return payload.code;
+    }
+  } catch {
+    // Error responses can contain plain text instead of JSON.
+    return undefined;
+  }
+  return undefined;
 }
 
 function parseContentDispositionFilename(contentDisposition: string | null): string | undefined {
