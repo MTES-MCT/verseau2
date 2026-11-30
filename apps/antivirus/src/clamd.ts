@@ -3,6 +3,10 @@ import { createHash } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { MAX_BYTES, ScanFailure, type EngineMetadata } from './contract.ts';
 
+function socketFailure(error: Error): ScanFailure {
+  return error instanceof ScanFailure ? error : new ScanFailure('CLAMD_UNAVAILABLE');
+}
+
 // One command per socket, z-prefixed NUL framing. A response is not complete
 // until EOF: reject trailing bytes/multiple frames rather than accepting a prefix.
 class Exchange {
@@ -17,7 +21,7 @@ class Exchange {
     this.socket = createConnection({ path });
     this.connected = new Promise((resolve, reject) => {
       this.socket.once('connect', resolve);
-      this.socket.once('error', reject);
+      this.socket.once('error', error => reject(socketFailure(error)));
     });
     // A failed connect can happen before the caller starts writing.
     void this.connected.catch(() => {});
@@ -34,6 +38,11 @@ class Exchange {
       });
       this.socket.once('end', () => {
         ended = true;
+        if (response.length === 0) {
+          // clamd can close during shutdown without sending any reply.
+          reject(new ScanFailure('CLAMD_UNAVAILABLE'));
+          return;
+        }
         if (response.length < 2 || response.at(-1) !== 0 ||
             response.subarray(0, -1).includes(0) ||
             /[^\x20-\x7e]/.test(response.subarray(0, -1).toString('latin1'))) {
@@ -42,7 +51,7 @@ class Exchange {
         }
         resolve(response.subarray(0, -1).toString('ascii'));
       });
-      this.socket.once('error', error => reject(error instanceof ScanFailure ? error : new ScanFailure('CLAMD_UNAVAILABLE')));
+      this.socket.once('error', error => reject(socketFailure(error)));
       this.socket.once('close', () => {
         this.signal.removeEventListener('abort', this.abort);
         if (!ended) {
@@ -65,7 +74,7 @@ class Exchange {
     // Waiting for the write callback is stronger than merely waiting for drain:
     // no next HTTP chunk is read until these bytes have left Node's write buffer.
     await new Promise<void>((resolve, reject) => {
-      this.socket.write(data, error => error ? reject(new ScanFailure('CLAMD_UNAVAILABLE')) : resolve());
+      this.socket.write(data, error => error ? reject(socketFailure(error)) : resolve());
       onSubmitted?.();
     });
   }

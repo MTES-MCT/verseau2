@@ -7,6 +7,7 @@
   "packageManager": "pnpm@12.5.0",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.ts",
     "start": "node dist/main.js",
     "scalingo-postbuild": "pnpm build && node scripts/configure-clamd.mjs"
   },
