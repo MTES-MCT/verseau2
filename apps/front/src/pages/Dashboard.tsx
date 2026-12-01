@@ -6,7 +6,8 @@ import { Badge } from '@codegouvfr/react-dsfr/Badge';
 import { Alert } from '@codegouvfr/react-dsfr/Alert';
 import { Pagination } from '@codegouvfr/react-dsfr/Pagination';
 import { Button } from '@codegouvfr/react-dsfr/Button';
-import { DepotStatus, type DepotDto } from '@lib/dossier';
+import { Tooltip } from '@codegouvfr/react-dsfr/Tooltip';
+import { canDownloadDepotXml, DepotStatus, type DepotDto } from '@lib/dossier';
 import { formatDateTime } from '@lib/shared';
 import { ApiError } from '../api/apiClient';
 import { StatCard } from '../components/StatCard';
@@ -83,44 +84,54 @@ export function Dashboard() {
     );
   }
 
-  const tableData = paginatedData.map((depot: DepotDto) => [
-    depot.numeroDepotVerseau1,
-    depot.nomOriginalFichier,
-    getStatusBadge(depot),
-    `${getMessageForDepotEtapeMetier(depot.etapeMetier) ? `${getMessageForDepotEtapeMetier(depot.etapeMetier)} - ${getEtapeMetierNumber(depot.etapeMetier)}/4` : ''}`,
-    formatDateTime(depot.createdAt),
-    <div key={depot.id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-      <Link
-        to={getControleRoute(depot.id)}
-        state={{ numeroDepotVerseau1: depot.numeroDepotVerseau1 } as ControleLocationState}
-        className="fr-btn fr-btn--sm fr-btn--tertiary-no-outline"
-      >
-        Voir
-      </Link>
-      <Button
-        size="small"
-        priority="tertiary no outline"
-        iconId="ri-download-line"
-        onClick={() => handleDownloadXml(depot.id, depot.nomOriginalFichier)}
-        disabled={downloadingXmlId === depot.id}
-        title="Télécharger le fichier XML"
-      >
-        {downloadingXmlId === depot.id ? 'XML...' : 'XML'}
-      </Button>
-      {depot.rapportPath && (
-        <Button
-          size="small"
-          priority="tertiary no outline"
-          iconId="ri-download-line"
-          onClick={() => handleDownload(depot.id)}
-          disabled={downloadingDepotId === depot.id}
-          title="Télécharger le rapport PDF"
+  const tableData = paginatedData.map((depot: DepotDto) => {
+    const canDownloadXml = depot.xmlDownloadAvailable ?? canDownloadDepotXml(depot.antivirusStatus);
+    return [
+      depot.numeroDepotVerseau1,
+      depot.nomOriginalFichier,
+      getStatusBadge(depot),
+      `${getMessageForDepotEtapeMetier(depot.etapeMetier) ? `${getMessageForDepotEtapeMetier(depot.etapeMetier)} - ${getEtapeMetierNumber(depot.etapeMetier)}/4` : ''}`,
+      formatDateTime(depot.createdAt),
+      <div key={depot.id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+        <Link
+          to={getControleRoute(depot.id)}
+          state={{ numeroDepotVerseau1: depot.numeroDepotVerseau1 } as ControleLocationState}
+          className="fr-btn fr-btn--sm fr-btn--tertiary-no-outline"
         >
-          {downloadingDepotId === depot.id ? 'Rapport...' : 'Rapport'}
-        </Button>
-      )}
-    </div>,
-  ]);
+          Voir
+        </Link>
+        <Tooltip
+          id={`xml-download-tooltip-${depot.id}`}
+          title={canDownloadXml ? 'Télécharger le fichier XML' : 'XML indisponible : contrôle antivirus non validé'}
+        >
+          <span tabIndex={!canDownloadXml ? 0 : undefined} aria-describedby={`xml-download-tooltip-${depot.id}`}>
+            <Button
+              size="small"
+              priority="tertiary no outline"
+              iconId="ri-download-line"
+              onClick={() => handleDownloadXml(depot.id, depot.nomOriginalFichier, canDownloadXml)}
+              disabled={downloadingXmlId === depot.id || !canDownloadXml}
+              aria-describedby={`xml-download-tooltip-${depot.id}`}
+            >
+              {downloadingXmlId === depot.id ? 'XML...' : 'XML'}
+            </Button>
+          </span>
+        </Tooltip>
+        {depot.rapportPath && (
+          <Button
+            size="small"
+            priority="tertiary no outline"
+            iconId="ri-download-line"
+            onClick={() => handleDownload(depot.id)}
+            disabled={downloadingDepotId === depot.id}
+            title="Télécharger le rapport PDF"
+          >
+            {downloadingDepotId === depot.id ? 'Rapport...' : 'Rapport'}
+          </Button>
+        )}
+      </div>,
+    ];
+  });
 
   return (
     <>
