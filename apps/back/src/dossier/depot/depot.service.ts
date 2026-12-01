@@ -1,9 +1,9 @@
 import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { CreateDepotModel, DepotModel } from './depot.model';
+import { canDownloadDepotXml } from '@lib/dossier';
+import type { CreateDepotModel, DepotModel } from './depot.model';
 import { DepotGateway } from './depot.gateway';
 import { S3 } from '@infra/s3/s3';
 import { LoggerService } from '@shared/logger/logger.service';
-import { isAntivirusAccepted } from '@lib/dossier';
 
 @Injectable()
 export class DepotService {
@@ -80,8 +80,7 @@ export class DepotService {
   async downloadXml(depotId: string): Promise<Buffer> {
     const depot = await this.findById(depotId);
 
-    // Access depends only on the saved verdict; FileProcessorService owns validation.
-    if (!isAntivirusAccepted(depot.antivirusAnalysis?.status)) {
+    if (!canDownloadDepotXml(depot.antivirusAnalysis?.status)) {
       throw new ForbiddenException('Fichier XML indisponible : contrôle antivirus non validé.');
     }
 

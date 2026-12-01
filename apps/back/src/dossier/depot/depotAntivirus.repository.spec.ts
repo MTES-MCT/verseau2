@@ -1,13 +1,18 @@
 /* eslint-disable @typescript-eslint/unbound-method */
 import { createMock } from '@golevelup/ts-jest';
 import { DataSource, EntityManager } from 'typeorm';
-import { type AntivirusScanResponse, type AntivirusScanResult } from '@lib/dossier';
+import {
+  AntivirusStatus,
+  DepotStatus,
+  DepotStep,
+  type AntivirusScanResponse,
+  type AntivirusScanResult,
+} from '@lib/dossier';
 import { DepotEntity } from './depot.entity';
 import { AntivirusAnalysisEntity } from './antivirusAnalysis.entity';
 import { DepotAntivirusRepository } from './depotAntivirus.repository';
 import { mapDepotEntityToModel, mapDepotEntityToDepotDto } from './depot.mapper';
 import { QueueName, type Queue } from '@queue/queue';
-import { DepotStep, DepotStatus } from '@lib/dossier';
 
 describe('DepotAntivirusRepository one-to-one persistence', () => {
   const path = 'processing/frozen.xml';
@@ -221,20 +226,26 @@ describe('DepotAntivirusRepository one-to-one persistence', () => {
     expect(queue.send).not.toHaveBeenCalled();
   });
 
-  it('persists clean and sends process_file through the same database transaction', async () => {
-    depot.status = DepotStatus.EN_COURS_DE_TRAITEMENT;
-    depot.step = DepotStep.PENDING;
-    await expect(repository.completeScan(job, clean)).resolves.toMatchObject({
-      antivirusAnalysis: { status: 'clean' },
-    });
-    expect(queue.send).toHaveBeenCalledWith(QueueName.process_file, job, {
-      db: { executeSql: expect.any(Function) as unknown },
-    });
-    const db = queue.send.mock.calls[0][2]!.db!;
-    manager.query.mockResolvedValue([{ id: 'job-id' }]);
-    await expect(db.executeSql('SELECT $1', ['value'])).resolves.toEqual({ rows: [{ id: 'job-id' }] });
-    expect(manager.query).toHaveBeenCalledWith('SELECT $1', ['value']);
-  });
+  it.each([null, AntivirusStatus.LEGACY_UNVERIFIED])(
+    'persists clean from %s and sends process_file through the same database transaction',
+    async (status) => {
+      depot.status = DepotStatus.EN_COURS_DE_TRAITEMENT;
+      depot.step = DepotStep.PENDING;
+      if (status) {
+        analysis = Object.assign(new AntivirusAnalysisEntity(), { depotId: depot.id, filePath: path, status });
+      }
+      await expect(repository.completeScan(job, clean)).resolves.toMatchObject({
+        antivirusAnalysis: { status: 'clean' },
+      });
+      expect(queue.send).toHaveBeenCalledWith(QueueName.process_file, job, {
+        db: { executeSql: expect.any(Function) as unknown },
+      });
+      const db = queue.send.mock.calls[0][2]!.db!;
+      manager.query.mockResolvedValue([{ id: 'job-id' }]);
+      await expect(db.executeSql('SELECT $1', ['value'])).resolves.toEqual({ rows: [{ id: 'job-id' }] });
+      expect(manager.query).toHaveBeenCalledWith('SELECT $1', ['value']);
+    },
+  );
 
   it('fails the transaction on a null or rejected enqueue', async () => {
     depot.status = DepotStatus.EN_COURS_DE_TRAITEMENT;

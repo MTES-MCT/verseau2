@@ -17,14 +17,19 @@ import { IsAdminGuard } from '@authentication/isAdmin.guard';
 import { MeGuard } from '@authentication/me.guard';
 import { S3 } from '@s3/s3';
 import { LoggerService } from '@shared/logger/logger.service';
-import { AntivirusStatus } from '@lib/dossier';
+import { AntivirusStatus, DepotStatus, DepotStep } from '@lib/dossier';
 import { cleanAnalysis } from '../../../test/fixtures/antivirus';
+import { DepotEntity } from './depot.entity';
+import { DepotError } from './depotError';
+import { mapDepotEntityToDepotDto, mapDepotEntityToModel } from './depot.mapper';
 import type { DepotModel } from './depot.model';
+import { normalizeAntivirusAnalysis } from './antivirusAnalysis.model';
 
 describe('user and admin original XML HTTP download gates', () => {
   const path = 'depots/dep_1/file.xml';
   const buffer = Buffer.from('<root/>');
   const depot = { id: 'dep_1', path, nomOriginalFichier: 'bilan.xml' } as DepotModel;
+  const xmlRoutes = ['/depot/dep_1/xml', '/admin/depot/dep_1/xml'];
   const gateway = createMock<DepotGateway>();
   const s3 = createMock<S3>();
   let app: INestApplication<App>;
@@ -62,11 +67,14 @@ describe('user and admin original XML HTTP download gates', () => {
   it.each([undefined, AntivirusStatus.PENDING, AntivirusStatus.INFECTED, AntivirusStatus.ERROR])(
     'both endpoints deny %s before S3 GET, regardless of authorization',
     async (status) => {
-      gateway.findDepotById.mockResolvedValue({
-        ...depot,
-        antivirusAnalysis: status ? { ...cleanAnalysis(depot.id, path, buffer), status } : undefined,
-      });
-      for (const url of ['/depot/dep_1/xml', '/admin/depot/dep_1/xml']) {
+      const blockedDepot = mapDepotEntityToModel(
+        Object.assign(new DepotEntity(), depot, {
+          antivirusAnalysis: status ? { ...cleanAnalysis(depot.id, path, buffer), status } : undefined,
+        }),
+      );
+      gateway.findDepotById.mockResolvedValue(blockedDepot);
+      expect(mapDepotEntityToDepotDto(blockedDepot).xmlDownloadAvailable).toBe(false);
+      for (const url of xmlRoutes) {
         await request(app.getHttpServer()).get(url).expect(403);
       }
       expect(s3.download).not.toHaveBeenCalled();
@@ -80,7 +88,7 @@ describe('user and admin original XML HTTP download gates', () => {
         ...depot,
         antivirusAnalysis: { ...cleanAnalysis(depot.id, path, buffer), status },
       });
-      for (const url of ['/depot/dep_1/xml', '/admin/depot/dep_1/xml']) {
+      for (const url of xmlRoutes) {
         const response = await request(app.getHttpServer()).get(url).expect(200);
         expect(response.headers['cache-control']).toBe('private, no-store');
         expect(response.headers['content-disposition']).toContain('attachment');
@@ -89,6 +97,50 @@ describe('user and admin original XML HTTP download gates', () => {
     },
   );
 
+  it('serves historical XML through both routes and reports legacy_unverified in the DTO', async () => {
+    const historicalDepot = mapDepotEntityToModel(
+      Object.assign(new DepotEntity(), depot, {
+        antivirusAnalysis: {
+          ...normalizeAntivirusAnalysis(depot.id),
+          filePath: path,
+          status: AntivirusStatus.LEGACY_UNVERIFIED,
+        },
+      }),
+    );
+    gateway.findDepotById.mockResolvedValue(historicalDepot);
+
+    expect(mapDepotEntityToDepotDto(historicalDepot)).toMatchObject({
+      antivirusStatus: AntivirusStatus.LEGACY_UNVERIFIED,
+      xmlDownloadAvailable: true,
+    });
+    for (const url of xmlRoutes) {
+      const response = await request(app.getHttpServer()).get(url).expect(200);
+      expect(response.text).toBe(buffer.toString());
+    }
+  });
+
+  it('denies a new antivirus rejection without a persisted analysis', async () => {
+    const rejectedDepot = mapDepotEntityToModel(
+      Object.assign(new DepotEntity(), depot, {
+        status: DepotStatus.REJETE,
+        step: DepotStep.CONTROLE_FAILED,
+        stepHistory: [DepotStep.UPLOADING_TO_S3, DepotStep.PENDING, DepotStep.CONTROLE_FAILED],
+        error: DepotError.ANTIVIRUS_TECHNICAL_FAILURE,
+        antivirusAnalysis: null,
+      }),
+    );
+    gateway.findDepotById.mockResolvedValue(rejectedDepot);
+
+    expect(mapDepotEntityToDepotDto(rejectedDepot)).toMatchObject({
+      antivirusStatus: AntivirusStatus.PENDING,
+      xmlDownloadAvailable: false,
+    });
+    for (const url of xmlRoutes) {
+      await request(app.getHttpServer()).get(url).expect(403);
+    }
+    expect(s3.download).not.toHaveBeenCalled();
+  });
+
   it('uses the saved clean verdict without revalidating audit metadata or downloaded bytes', async () => {
     gateway.findDepotById.mockResolvedValue({
       ...depot,
@@ -96,7 +148,7 @@ describe('user and admin original XML HTTP download gates', () => {
     });
     const downloaded = Buffer.from('<downloaded/>');
     s3.download.mockResolvedValue(downloaded);
-    for (const url of ['/depot/dep_1/xml', '/admin/depot/dep_1/xml']) {
+    for (const url of xmlRoutes) {
       const response = await request(app.getHttpServer()).get(url).expect(200);
       expect(response.text).toBe(downloaded.toString());
     }

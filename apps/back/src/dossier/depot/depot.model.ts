@@ -1,4 +1,4 @@
-import { EtapeMetier } from '@lib/dossier';
+import type { EtapeMetier } from '@lib/dossier';
 import { DepotEntity } from './depot.entity';
 import type { AntivirusAnalysisModel } from './antivirusAnalysis.model';
 
@@ -23,7 +23,10 @@ export type DepotModel = Pick<
   | 'createdAt'
   | 'updatedAt'
   | 'masa'
-> & { etapeMetier?: EtapeMetier; antivirusAnalysis?: AntivirusAnalysisModel };
+> & {
+  etapeMetier?: EtapeMetier;
+  antivirusAnalysis?: AntivirusAnalysisModel;
+};
 
 export type CreateDepotModel = Omit<
   DepotModel,

@@ -4,12 +4,17 @@ export enum AntivirusStatus {
   PENDING = 'pending',
   CLEAN = 'clean',
   IGNORED = 'ignored',
+  LEGACY_UNVERIFIED = 'legacy_unverified',
   INFECTED = 'infected',
   ERROR = 'error',
 }
 
 export function isAntivirusAccepted(status: AntivirusStatus | null | undefined): boolean {
   return status === AntivirusStatus.CLEAN || status === AntivirusStatus.IGNORED;
+}
+
+export function canDownloadDepotXml(status: AntivirusStatus | null | undefined): boolean {
+  return isAntivirusAccepted(status) || status === AntivirusStatus.LEGACY_UNVERIFIED;
 }
 
 const timestamp = z.iso.datetime({ offset: true });

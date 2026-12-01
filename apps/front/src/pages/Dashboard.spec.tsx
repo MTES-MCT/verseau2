@@ -95,11 +95,17 @@ describe('Dashboard', () => {
     expect(within(dataRow).getAllByRole('cell')[0]).toBeEmptyDOMElement();
   });
 
-  it.each([undefined, AntivirusStatus.PENDING, AntivirusStatus.INFECTED, AntivirusStatus.ERROR])(
-    'désactive le téléchargement XML et explique le blocage en tooltip pour le statut %s, y compris administrateur',
-    (antivirusStatus) => {
+  it.each([
+    { antivirusStatus: undefined },
+    { antivirusStatus: AntivirusStatus.PENDING, xmlDownloadAvailable: false },
+    { antivirusStatus: AntivirusStatus.INFECTED, xmlDownloadAvailable: false },
+    { antivirusStatus: AntivirusStatus.ERROR, xmlDownloadAvailable: false },
+    { antivirusStatus: AntivirusStatus.LEGACY_UNVERIFIED, xmlDownloadAvailable: false },
+  ])(
+    'désactive le téléchargement XML et explique le blocage en tooltip pour %j, y compris administrateur',
+    (downloadState) => {
       mockUseDepots.mockReturnValue({
-        data: [{ ...depot, antivirusStatus }],
+        data: [{ ...depot, ...downloadState }],
         isLoading: false,
         isFetching: false,
         error: null,
@@ -122,27 +128,29 @@ describe('Dashboard', () => {
     },
   );
 
-  it.each([AntivirusStatus.CLEAN, AntivirusStatus.IGNORED])(
-    'autorise le téléchargement pour le statut %s',
-    async (status) => {
-      mockUseDepots.mockReturnValue({
-        data: [{ ...depot, antivirusStatus: status }],
-        isLoading: false,
-        isFetching: false,
-        error: null,
-        isExpertNational: false,
-      } as ReturnType<typeof useDepots>);
-      renderDashboard();
-      const button = screen.getByRole('button', { name: 'XML' });
-      expect(button).toBeEnabled();
-      expect(button).toHaveAccessibleDescription('Télécharger le fichier XML');
-      expect(button.parentElement).not.toHaveAttribute('tabindex');
-      fireEvent.click(button);
-      expect(mockUseRapportAndXmlDownload().handleDownloadXml).toHaveBeenCalledWith(
-        depot.id,
-        depot.nomOriginalFichier,
-        status,
-      );
-    },
-  );
+  it.each([
+    { antivirusStatus: AntivirusStatus.CLEAN },
+    { antivirusStatus: AntivirusStatus.IGNORED },
+    { antivirusStatus: AntivirusStatus.LEGACY_UNVERIFIED },
+    { antivirusStatus: AntivirusStatus.LEGACY_UNVERIFIED, xmlDownloadAvailable: true },
+  ])('autorise le téléchargement XML pour %j', (downloadState) => {
+    mockUseDepots.mockReturnValue({
+      data: [{ ...depot, ...downloadState }],
+      isLoading: false,
+      isFetching: false,
+      error: null,
+      isExpertNational: false,
+    } as ReturnType<typeof useDepots>);
+    renderDashboard();
+    const button = screen.getByRole('button', { name: 'XML' });
+    expect(button).toBeEnabled();
+    expect(button).toHaveAccessibleDescription('Télécharger le fichier XML');
+    expect(button.parentElement).not.toHaveAttribute('tabindex');
+    fireEvent.click(button);
+    expect(mockUseRapportAndXmlDownload().handleDownloadXml).toHaveBeenCalledWith(
+      depot.id,
+      depot.nomOriginalFichier,
+      true,
+    );
+  });
 });
