@@ -241,6 +241,40 @@ describe('AntivirusProcessorService streaming lifecycle', () => {
     expect(s.tx.send).toHaveBeenCalledTimes(1);
   });
 
+  it('reuses a concurrently accepted handoff after a scanner failure without publishing again', async () => {
+    const s = setup();
+    const signal = new AbortController().signal;
+    const failure = new AntivirusTransientError('SCANNER_TIMEOUT', cleanScan(buffer).sha256);
+    s.scanner.scanStream.mockRejectedValueOnce(failure);
+    s.evidence.recordScan.mockImplementationOnce(() => {
+      s.depot.antivirusAnalysis = cleanAnalysis(job.depotId, job.filePath, buffer);
+      return Promise.resolve(copyDepot(s.depot));
+    });
+
+    await s.service.process(job, { ...retry, signal });
+
+    expect(s.evidence.recordScan).toHaveBeenCalledWith(job.depotId, failure.failure, job.filePath);
+    expect(s.evidence.completeScan).toHaveBeenCalledWith(job, undefined, signal);
+    expect(s.tx.send).not.toHaveBeenCalled();
+    expect(s.tx.save).not.toHaveBeenCalled();
+  });
+
+  it('does not reject or hand off when the lease expires while recording a scan failure', async () => {
+    const s = setup();
+    const controller = new AbortController();
+    s.scanner.scanStream.mockRejectedValueOnce(new AntivirusTransientError('SCANNER_TIMEOUT', null));
+    s.evidence.recordScan.mockImplementationOnce(() => {
+      controller.abort();
+      return Promise.resolve(copyDepot(s.depot));
+    });
+
+    await expect(s.service.process(job, { signal: controller.signal })).rejects.toThrow('ANTIVIRUS_CANCELLED');
+
+    expect(s.streams[0].destroyed).toBe(true);
+    expect(s.evidence.completeScan).not.toHaveBeenCalled();
+    expect(s.tx.save).not.toHaveBeenCalled();
+  });
+
   it.each([{ retryCount: 3, retryLimit: 3 }, {}, { retryCount: Number.NaN, retryLimit: 3 }])(
     'records distinct technical exhaustion with bounded metadata %j',
     async (attempt) => {

@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AntivirusStatus, DepotStatus, DepotStep, isAntivirusAccepted } from '@lib/dossier';
+import { AntivirusStatus, DepotStatus, DepotStep, isAntivirusAccepted, type AntivirusScanResult } from '@lib/dossier';
 import { DepotService } from '@dossier/depot/depot.service';
 import type { DepotModel } from '@dossier/depot/depot.model';
 import { DepotAntivirusGateway, type AntivirusCompletionResult } from '@dossier/depot/depotAntivirus.gateway';
@@ -36,54 +36,28 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
       if (!this.isPending(depot, filePath)) {
         return;
       }
-      if (depot.antivirusAnalysis?.status === AntivirusStatus.INFECTED) {
+      const analysis = depot.antivirusAnalysis;
+      if (analysis?.status === AntivirusStatus.INFECTED) {
         await this.reject(job, DepotError.ANTIVIRUS_INFECTED);
         return;
       }
       const bypassed = isAntivirusBypassed(this.config);
-      if (
-        !bypassed &&
-        depot.antivirusAnalysis?.status === AntivirusStatus.ERROR &&
-        depot.antivirusAnalysis.retryable === false
-      ) {
+      if (!bypassed && analysis?.status === AntivirusStatus.ERROR && analysis.retryable === false) {
         await this.reject(job, DepotError.ANTIVIRUS_TECHNICAL_FAILURE);
         return;
       }
       let response: AntivirusCompletionResult | undefined;
       if (bypassed) {
         response = { verdict: 'ignored' };
-      } else if (!isAntivirusAccepted(depot.antivirusAnalysis?.status)) {
-        const { stream, size } = await this.s3.downloadStream(filePath, signal);
-        try {
-          signal?.throwIfAborted();
-          response = await this.antivirus.scanStream(stream, size, signal);
-        } catch (error) {
-          if (!(error instanceof AntivirusScanError)) {
-            throw error;
-          }
-          signal?.throwIfAborted();
-          const saved = await this.evidence.recordScan(depotId, error.failure, filePath);
-          signal?.throwIfAborted();
-          if (!saved) {
+      } else if (!isAntivirusAccepted(analysis?.status)) {
+        const scan = await this.scanFile(filePath, signal);
+        if (scan instanceof AntivirusScanError) {
+          const reuseSavedVerdict = await this.handleScanFailure(job, scan, canRetry, signal);
+          if (!reuseSavedVerdict) {
             return;
           }
-          if (saved.antivirusAnalysis?.status === AntivirusStatus.INFECTED) {
-            await this.reject(job, DepotError.ANTIVIRUS_INFECTED);
-            return;
-          }
-          if (!isAntivirusAccepted(saved.antivirusAnalysis?.status)) {
-            if (error.retryable && canRetry) {
-              throw error;
-            }
-            await this.reject(
-              job,
-              error.retryable ? DepotError.ANTIVIRUS_RETRY_EXHAUSTED : DepotError.ANTIVIRUS_TECHNICAL_FAILURE,
-            );
-            return;
-          }
-          // A concurrent accepted state wins over a late transient failure.
-        } finally {
-          stream.destroy();
+        } else {
+          response = scan;
         }
       }
       signal?.throwIfAborted();
@@ -144,6 +118,52 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
     } catch {
       throw new FileProcessingError('ANTIVIRUS_FINALIZATION_FAILED');
     }
+  }
+
+  private async scanFile(filePath: string, signal?: AbortSignal): Promise<AntivirusScanResult | AntivirusScanError> {
+    const { stream, size } = await this.s3.downloadStream(filePath, signal);
+    try {
+      signal?.throwIfAborted();
+      return await this.antivirus.scanStream(stream, size, signal);
+    } catch (error: unknown) {
+      if (error instanceof AntivirusScanError) {
+        return error;
+      }
+      throw error;
+    } finally {
+      stream.destroy();
+    }
+  }
+
+  private async handleScanFailure(
+    job: FichierDeDepot,
+    error: AntivirusScanError,
+    canRetry: boolean,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    signal?.throwIfAborted();
+    const saved = await this.evidence.recordScan(job.depotId, error.failure, job.filePath);
+    signal?.throwIfAborted();
+    if (!saved) {
+      return false;
+    }
+    const status = saved.antivirusAnalysis?.status;
+    if (status === AntivirusStatus.INFECTED) {
+      await this.reject(job, DepotError.ANTIVIRUS_INFECTED);
+      return false;
+    }
+    // A concurrent accepted state wins over a late scan failure.
+    if (isAntivirusAccepted(status)) {
+      return true;
+    }
+    if (error.retryable && canRetry) {
+      throw error;
+    }
+    await this.reject(
+      job,
+      error.retryable ? DepotError.ANTIVIRUS_RETRY_EXHAUSTED : DepotError.ANTIVIRUS_TECHNICAL_FAILURE,
+    );
+    return false;
   }
 
   private isPending(depot: DepotModel, path: string): boolean {
