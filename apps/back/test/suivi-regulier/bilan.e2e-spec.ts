@@ -111,15 +111,10 @@ describe('BilanController (e2e)', () => {
         intervenantId: 1,
         intervenantSiret: 'SIRET_TEST',
       });
-      mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue([
-        {
-          ouvrageDepollutionCode: 'STEU_TEST_001',
-          systemeCollecteCode: 'SCL_TEST_001',
-          maitreOuvrageSiret: null,
-          prestataireAutosurveillanceSiret: null,
-          agenceEauSiret: null,
-        },
-      ]);
+      mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue({
+        ouvrageDepollutionCodes: ['STEU_TEST_001'],
+        systemeCollecteCodes: ['SCL_TEST_001'],
+      });
 
       mockMasaProvider.findSteuBatchBySandreCdas.mockResolvedValue([
         { ouvrageDepollutionId: 10, ouvrageDepollutionCode: 'STEU_TEST_001' },
@@ -179,15 +174,10 @@ describe('BilanController (e2e)', () => {
         intervenantId: 1,
         intervenantSiret: 'SIRET_TEST',
       });
-      mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue([
-        {
-          ouvrageDepollutionCode: 'STEU_TEST_001',
-          systemeCollecteCode: 'SCL_TEST_001',
-          maitreOuvrageSiret: null,
-          prestataireAutosurveillanceSiret: null,
-          agenceEauSiret: null,
-        },
-      ]);
+      mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue({
+        ouvrageDepollutionCodes: ['STEU_TEST_001'],
+        systemeCollecteCodes: ['SCL_TEST_001'],
+      });
       mockMasaProvider.findSteuBatchBySandreCdas.mockResolvedValue([
         { ouvrageDepollutionId: 10, ouvrageDepollutionCode: 'STEU_TEST_001' },
       ]);
@@ -229,15 +219,10 @@ describe('BilanController (e2e)', () => {
         intervenantId: 1,
         intervenantSiret: 'SIRET_TEST',
       });
-      mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue([
-        {
-          ouvrageDepollutionCode: 'STEU_TEST_001',
-          systemeCollecteCode: 'SCL_TEST_001',
-          maitreOuvrageSiret: null,
-          prestataireAutosurveillanceSiret: null,
-          agenceEauSiret: null,
-        },
-      ]);
+      mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue({
+        ouvrageDepollutionCodes: ['STEU_TEST_001'],
+        systemeCollecteCodes: ['SCL_TEST_001'],
+      });
       mockMasaProvider.findSteuDetail.mockResolvedValue({
         ouvrageDepollutionCode: 'STEU_TEST_001',
         dateMiseEnService: '2000-01-01',
@@ -275,15 +260,10 @@ describe('BilanController (e2e)', () => {
         intervenantId: 1,
         intervenantSiret: 'SIRET_TEST',
       });
-      mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue([
-        {
-          ouvrageDepollutionCode: 'STEU_TEST_001',
-          systemeCollecteCode: 'SCL_TEST_001',
-          maitreOuvrageSiret: null,
-          prestataireAutosurveillanceSiret: null,
-          agenceEauSiret: null,
-        },
-      ]);
+      mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue({
+        ouvrageDepollutionCodes: ['STEU_TEST_001'],
+        systemeCollecteCodes: ['SCL_TEST_001'],
+      });
 
       mockMasaProvider.findSclBatchBySandreCdas.mockResolvedValue([
         { systemeCollecteId: 20, systemeCollecteCode: 'SCL_TEST_001' },
@@ -344,15 +324,10 @@ describe('BilanController (e2e)', () => {
         intervenantId: 1,
         intervenantSiret: 'SIRET_TEST',
       });
-      mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue([
-        {
-          ouvrageDepollutionCode: 'STEU_TEST_001',
-          systemeCollecteCode: 'SCL_TEST_001',
-          maitreOuvrageSiret: null,
-          prestataireAutosurveillanceSiret: null,
-          agenceEauSiret: null,
-        },
-      ]);
+      mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue({
+        ouvrageDepollutionCodes: ['STEU_TEST_001'],
+        systemeCollecteCodes: ['SCL_TEST_001'],
+      });
       mockMasaProvider.findSclDetail.mockResolvedValue({
         systemeCollecteCode: 'SCL_TEST_001',
         intervenants: [

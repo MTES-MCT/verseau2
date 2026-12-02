@@ -389,15 +389,10 @@ describe('Controller (e2e) - Access control', () => {
         intervenantId: 100,
         intervenantSiret: 'SIRET001',
       });
-      jest.spyOn(masaProvider, 'findVSteuSclItvByItvRfa').mockResolvedValue([
-        {
-          ouvrageDepollutionCode: 'STEU001',
-          systemeCollecteCode: null as unknown as string,
-          maitreOuvrageSiret: null,
-          prestataireAutosurveillanceSiret: null,
-          agenceEauSiret: null,
-        },
-      ]);
+      jest.spyOn(masaProvider, 'findVSteuSclItvByItvRfa').mockResolvedValue({
+        ouvrageDepollutionCodes: ['STEU001'],
+        systemeCollecteCodes: [],
+      });
 
       return request(app.getHttpServer())
         .get('/referentiel/points-mesure')
@@ -421,15 +416,10 @@ describe('Controller (e2e) - Access control', () => {
         intervenantId: itvCdn,
         intervenantSiret: siret,
       });
-      jest.spyOn(masaProvider, 'findVSteuSclItvByItvRfa').mockResolvedValue([
-        {
-          ouvrageDepollutionCode: steuCode,
-          systemeCollecteCode: 'SCL001',
-          maitreOuvrageSiret: siret,
-          prestataireAutosurveillanceSiret: null,
-          agenceEauSiret: null,
-        },
-      ]);
+      jest.spyOn(masaProvider, 'findVSteuSclItvByItvRfa').mockResolvedValue({
+        ouvrageDepollutionCodes: [steuCode],
+        systemeCollecteCodes: ['SCL001'],
+      });
       const findIndicateursSteu = jest
         .spyOn(app.get<IndicateursGateway>(IndicateursGateway), 'findIndicateursSteu')
         .mockResolvedValue({ data: [], total: 0 });
@@ -787,15 +777,10 @@ describe('ReferentielController (e2e) - points-mesure', () => {
       intervenantId: 100,
       intervenantSiret: 'SIRET001',
     });
-    jest.spyOn(masaProvider, 'findVSteuSclItvByItvRfa').mockResolvedValue([
-      {
-        ouvrageDepollutionCode: STEU_CODE,
-        systemeCollecteCode: null as unknown as string,
-        maitreOuvrageSiret: null,
-        prestataireAutosurveillanceSiret: null,
-        agenceEauSiret: null,
-      },
-    ]);
+    jest.spyOn(masaProvider, 'findVSteuSclItvByItvRfa').mockResolvedValue({
+      ouvrageDepollutionCodes: [STEU_CODE],
+      systemeCollecteCodes: [],
+    });
     jest.spyOn(masaProvider, 'findPointsMesureReferentiel').mockResolvedValue([
       {
         ouvrageCode: STEU_CODE,

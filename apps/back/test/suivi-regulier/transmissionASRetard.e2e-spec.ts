@@ -49,16 +49,10 @@ const mockMasaProvider = {
     intervenantId: 1,
     intervenantSiret: 'SIRET_TEST',
   }),
-  findVSteuSclItvByItvRfa: jest.fn().mockResolvedValue([
-    {
-      ouvrageDepollutionCode: 'STEU_A',
-      systemeCollecteCode: 'SCL_A',
-      maitreOuvrageSiret: null,
-      prestataireAutosurveillanceSiret: null,
-      agenceEauSiret: null,
-      exploitantSiret: 'SIRET_TEST',
-    },
-  ]),
+  findVSteuSclItvByItvRfa: jest.fn().mockResolvedValue({
+    ouvrageDepollutionCodes: ['STEU_A'],
+    systemeCollecteCodes: ['SCL_A'],
+  }),
 };
 
 describe('TransmissionASRetardController (e2e)', () => {

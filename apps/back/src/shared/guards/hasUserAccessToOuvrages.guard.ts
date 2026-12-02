@@ -22,7 +22,7 @@ export class HasUserAccessToOuvragesGuard implements CanActivate {
     this.logger.setContext('HasUserAccessToOuvragesGuard');
   }
 
-  @TraceCalls(LOG_LEVELS[1])
+  @TraceCalls(LOG_LEVELS[2])
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<CustomRequest>();
     const { itvCdn } = request.user;
@@ -39,12 +39,11 @@ export class HasUserAccessToOuvragesGuard implements CanActivate {
       throw new ForbiddenException('User intervenant not found');
     }
 
-    const entries = await this.masaProvider.findVSteuSclItvByItvRfa(intervenant.intervenantSiret);
+    const { ouvrageDepollutionCodes, systemeCollecteCodes } = await this.masaProvider.findVSteuSclItvByItvRfa(
+      intervenant.intervenantSiret,
+    );
 
-    const authorizedSteuCdas = [...new Set(entries.map((e) => e.ouvrageDepollutionCode).filter(Boolean))];
-    const authorizedSclCdas = [...new Set(entries.map((e) => e.systemeCollecteCode).filter(Boolean))];
-
-    if (authorizedSteuCdas.length === 0 && authorizedSclCdas.length === 0) {
+    if (ouvrageDepollutionCodes.length === 0 && systemeCollecteCodes.length === 0) {
       this.logger.warn('User has no authorized ouvrages', { itvCdn, intervenantSiret: intervenant.intervenantSiret });
       throw new ForbiddenException({
         statusCode: HttpStatus.FORBIDDEN,
@@ -54,8 +53,8 @@ export class HasUserAccessToOuvragesGuard implements CanActivate {
       });
     }
 
-    request.authorizedSteuCdas = authorizedSteuCdas;
-    request.authorizedSclCdas = authorizedSclCdas;
+    request.authorizedSteuCdas = [...ouvrageDepollutionCodes];
+    request.authorizedSclCdas = [...systemeCollecteCodes];
 
     return true;
   }
