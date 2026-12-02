@@ -110,15 +110,10 @@ describe('IndicateursController (e2e) - Caching', () => {
       });
     });
     jest.spyOn(masaProvider, 'findVSteuSclItvByItvRfa').mockImplementation((siret) => {
-      return Promise.resolve([
-        {
-          ouvrageDepollutionCode: siret === firstSiret ? firstSteuCode : secondSteuCode,
-          systemeCollecteCode: '',
-          maitreOuvrageSiret: siret,
-          prestataireAutosurveillanceSiret: null,
-          agenceEauSiret: null,
-        },
-      ]);
+      return Promise.resolve({
+        ouvrageDepollutionCodes: [siret === firstSiret ? firstSteuCode : secondSteuCode],
+        systemeCollecteCodes: [],
+      });
     });
   });
 
@@ -201,7 +196,10 @@ describe('IndicateursController (e2e) - Caching', () => {
 
     await request(app.getHttpServer()).get(query).set('Cookie', ['access_token=token-user-1']).expect(200, cachedPage);
 
-    jest.spyOn(masaProvider, 'findVSteuSclItvByItvRfa').mockResolvedValue([]);
+    jest.spyOn(masaProvider, 'findVSteuSclItvByItvRfa').mockResolvedValue({
+      ouvrageDepollutionCodes: [],
+      systemeCollecteCodes: [],
+    });
 
     await request(app.getHttpServer()).get(query).set('Cookie', ['access_token=token-user-1']).expect(403, {
       statusCode: 403,

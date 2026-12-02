@@ -11,7 +11,14 @@ import { OrionCredentialsEntity } from './entities/orionCredentials.entity';
 import { OrionRoleForPrincipalEntity } from './entities/orionRoleForPrincipal.entity';
 import { AgEntity } from './entities/ag.entity';
 import { VSteuSclItvEntity } from './entities/vSteuSclItv.entity';
-import { Agent, IntervenantAuth, ItvCdnByRfa, RolePrincipal, VSteuSclItvResult } from '@masa/masa.dto';
+import {
+  Agent,
+  DroitsOuvragesParIntervenant,
+  IntervenantAuth,
+  ItvCdnByRfa,
+  RolePrincipal,
+  VSteuSclItvResult,
+} from '@masa/masa.dto';
 
 // Les recherches par email utilisateur utilisent le claim Cerbère email comme login Orion, et non comme mail de contact.
 @Injectable()
@@ -140,12 +147,27 @@ export class LanceleauRepository implements LanceleauGateway {
     return entities.map((e) => this.mapVSteuSclItvEntityToResult(e));
   }
 
-  async findVSteuSclItvByItvRfa(itvRfa: string): Promise<VSteuSclItvResult[]> {
-    const entities = await this.vSteuSclItvRepository
+  async findVSteuSclItvByItvRfa(itvRfa: string): Promise<DroitsOuvragesParIntervenant> {
+    const droits = await this.vSteuSclItvRepository
       .createQueryBuilder('v')
+      .select(
+        `COALESCE(
+          array_agg(DISTINCT v.steuCda ORDER BY v.steuCda) FILTER (WHERE v.steuCda <> ''),
+          ARRAY[]::text[]
+        )`,
+        'ouvrageDepollutionCodes',
+      )
+      .addSelect(
+        `COALESCE(
+          array_agg(DISTINCT v.sclCda ORDER BY v.sclCda) FILTER (WHERE v.sclCda <> ''),
+          ARRAY[]::text[]
+        )`,
+        'systemeCollecteCodes',
+      )
       .where('v.moItvRfa = :itvRfa OR v.satItvRfa = :itvRfa OR v.aeItvRfa = :itvRfa', { itvRfa })
-      .getMany();
-    return entities.map((e) => this.mapVSteuSclItvEntityToResult(e));
+      .getRawOne<DroitsOuvragesParIntervenant>();
+
+    return droits ?? { ouvrageDepollutionCodes: [], systemeCollecteCodes: [] };
   }
 
   async findSiretByEmail(email: string): Promise<string | null> {

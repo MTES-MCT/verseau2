@@ -21,6 +21,7 @@ import {
   Agent,
   IntervenantAuth,
   VSteuSclItvResult,
+  DroitsOuvragesParIntervenant,
   ConformiteSteuFilters,
   ConformiteSclFilters,
   ConformiteSteuRow,
@@ -69,7 +70,7 @@ import {
  */
 @Injectable()
 export class MasaProvider {
-  private readonly inFlightVSteuSclItv = new Map<string, Promise<VSteuSclItvResult[]>>();
+  private readonly inFlightVSteuSclItv = new Map<string, Promise<DroitsOuvragesParIntervenant>>();
 
   // Convention de routes de la future API REST MASA:
   // - GET /ressources ou /ressources/:id pour les lectures simples via query params
@@ -220,14 +221,14 @@ export class MasaProvider {
   }
 
   // ---------------------------------------------------------------------------
-  // Indicateurs — Droits STEU/SCL par SIRET intervenant — données live verseau
+  // Accès aux ouvrages — Droits STEU/SCL par SIRET intervenant
   // TODO: Remplacer par appel à l'API MASA quand disponible
   // ---------------------------------------------------------------------------
 
   // route: GET /api/droits/ouvrages?intervenantRfa=:itvRfa
-  async findVSteuSclItvByItvRfa(itvRfa: string): Promise<VSteuSclItvResult[]> {
-    const cacheKey = `vSteuSclItv:${itvRfa}`;
-    const cached = await this.cacheManager.get<VSteuSclItvResult[]>(cacheKey);
+  async findVSteuSclItvByItvRfa(itvRfa: string): Promise<DroitsOuvragesParIntervenant> {
+    const cacheKey = `droitsOuvragesParIntervenant:${itvRfa}`;
+    const cached = await this.cacheManager.get<DroitsOuvragesParIntervenant>(cacheKey);
     if (cached) {
       return cached;
     }
