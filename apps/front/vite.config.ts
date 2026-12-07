@@ -54,6 +54,9 @@ export default defineConfig(({ command, mode }) => {
             authToken: env.SENTRY_AUTH_TOKEN,
             org: env.SENTRY_ORG,
             project: env.SENTRY_PROJECT,
+            errorHandler(error) {
+              console.error('[sentry-vite-plugin] Build operation failed:', error);
+            },
             release: sentryRelease ? { name: sentryRelease, inject: true } : { inject: true },
             sourcemaps: {
               filesToDeleteAfterUpload: ['./dist/**/*.map'],
