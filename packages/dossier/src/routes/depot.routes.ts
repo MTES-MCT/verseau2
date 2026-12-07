@@ -10,6 +10,15 @@ export const listDepots = {
   response: z.array(DepotDtoSchema),
 } as const satisfies RouteDefinition;
 
+export const getDepotStatus = {
+  method: 'GET',
+  path: '/depot/:id/status',
+  params: z.object({ id: z.string().min(1) }),
+  response: DepotDtoSchema.pick({ status: true, antivirusTechnicalFailure: true }).extend({
+    antivirusThreatDetected: z.boolean().optional(),
+  }),
+} as const satisfies RouteDefinition;
+
 export const initializeDepotUpload = {
   method: 'POST',
   path: '/depot/upload/init',

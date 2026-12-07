@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import {
   ControleName,
+  DepotStatus,
   ErrorCode,
   EvenementType,
   MasaStatus,
@@ -12,20 +13,23 @@ import {
 } from '@lib/dossier';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ControlePage } from './Controle';
+import { ControlePage, type ControleLocationState } from './Controle';
 import * as depotApi from '../api/depot';
+import { AppRoutes, getControleRoute } from '../routes';
 
 vi.mock('../api/depot', async () => {
   const actual = await vi.importActual<typeof import('../api/depot')>('../api/depot');
 
   return {
     ...actual,
+    fetchDepotStatus: vi.fn(),
     fetchControles: vi.fn(),
     fetchControlesSandre: vi.fn(),
     fetchMasa: vi.fn(),
   };
 });
 
+const mockFetchDepotStatus = vi.mocked(depotApi.fetchDepotStatus);
 const mockFetchControles = vi.mocked(depotApi.fetchControles);
 const mockFetchControlesSandre = vi.mocked(depotApi.fetchControlesSandre);
 const mockFetchMasa = vi.mocked(depotApi.fetchMasa);
@@ -66,7 +70,7 @@ function makeMasa(overrides: Partial<MasaDto> = {}): MasaDto {
   };
 }
 
-function renderControlePage() {
+function renderControlePage(state: ControleLocationState | null = { numeroDepotVerseau1: 'V1-123' }) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -76,10 +80,10 @@ function renderControlePage() {
   });
 
   return render(
-    <MemoryRouter initialEntries={[{ pathname: '/depots/depot-1/controle', state: { numeroDepotVerseau1: 'V1-123' } }]}>
+    <MemoryRouter initialEntries={[{ pathname: getControleRoute('depot-1'), state }]}>
       <QueryClientProvider client={queryClient}>
         <Routes>
-          <Route path="/depots/:depotId/controle" element={<ControlePage />} />
+          <Route path={AppRoutes.CONTROLE} element={<ControlePage />} />
         </Routes>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -102,6 +106,10 @@ describe('ControlePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
+    mockFetchDepotStatus.mockResolvedValue({
+      status: DepotStatus.EN_COURS_DE_TRAITEMENT,
+      antivirusTechnicalFailure: false,
+    });
     mockFetchControles.mockResolvedValue([
       makeControle({
         id: 'roseau-warning',
@@ -126,6 +134,66 @@ describe('ControlePage', () => {
       }),
     ]);
     mockFetchMasa.mockResolvedValue(makeMasa({ statut: MasaStatus.INTEGRATION_PARTIELLE }));
+  });
+
+  it('explains a technical antivirus rejection when opened directly without any control results', async () => {
+    mockFetchDepotStatus.mockResolvedValue({ status: DepotStatus.REJETE, antivirusTechnicalFailure: true });
+    mockFetchControles.mockResolvedValue([]);
+    mockFetchControlesSandre.mockResolvedValue([]);
+    mockFetchMasa.mockResolvedValue(null);
+
+    renderControlePage(null);
+
+    expect(await screen.findByText('Dépôt rejeté')).toBeVisible();
+    expect(
+      screen.getByText(
+        /Le dépôt a été rejeté car le contrôle antivirus n[’']a pas pu être effectué\. Veuillez réessayer ultérieurement\./,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText('Aucun contrôle trouvé')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /intégration des données/i })).not.toBeInTheDocument();
+  });
+
+  it('explains that the antivirus detected a threat when that caused the rejection', async () => {
+    mockFetchDepotStatus.mockResolvedValue({
+      status: DepotStatus.REJETE,
+      antivirusTechnicalFailure: false,
+      antivirusThreatDetected: true,
+    });
+    mockFetchControles.mockResolvedValue([]);
+    mockFetchControlesSandre.mockResolvedValue([]);
+    mockFetchMasa.mockResolvedValue(null);
+
+    renderControlePage(null);
+
+    expect(
+      await screen.findByText('Le dépôt a été rejeté car le contrôle antivirus a détecté une menace dans le fichier.'),
+    ).toBeVisible();
+    expect(screen.queryByText(/veuillez réessayer ultérieurement/i)).not.toBeInTheDocument();
+  });
+
+  it('shows a general rejection message when the deposit was not rejected by antivirus', async () => {
+    mockFetchDepotStatus.mockResolvedValue({ status: DepotStatus.REJETE, antivirusTechnicalFailure: false });
+    mockFetchControles.mockResolvedValue([]);
+    mockFetchControlesSandre.mockResolvedValue([]);
+    mockFetchMasa.mockResolvedValue(null);
+
+    renderControlePage(null);
+
+    expect(await screen.findByText('Dépôt rejeté')).toBeVisible();
+    expect(screen.getByText('Le fichier de ce dépôt n’a pas pu être intégré.')).toBeVisible();
+    expect(screen.queryByText(/le contrôle antivirus/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps the usual empty state when the deposit has not been rejected', async () => {
+    mockFetchControles.mockResolvedValue([]);
+    mockFetchControlesSandre.mockResolvedValue([]);
+    mockFetchMasa.mockResolvedValue(null);
+
+    renderControlePage(null);
+
+    expect(await screen.findByText('Aucun contrôle trouvé')).toBeVisible();
+    expect(screen.queryByText('Dépôt rejeté')).not.toBeInTheDocument();
   });
 
   it('applies the shared filter across the three sections and hides empty sections', async () => {

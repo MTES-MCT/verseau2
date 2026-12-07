@@ -95,6 +95,20 @@ describe('Dashboard', () => {
     expect(within(dataRow).getAllByRole('cell')[0]).toBeEmptyDOMElement();
   });
 
+  it('affiche seulement le badge Rejeté dans la colonne Statut en cas d’échec technique antivirus', () => {
+    mockUseDepots.mockReturnValue({
+      data: [{ ...depot, status: DepotStatus.REJETE, antivirusTechnicalFailure: true }],
+      isLoading: false,
+      isFetching: false,
+      error: null,
+      isExpertNational: false,
+    } as ReturnType<typeof useDepots>);
+    renderDashboard();
+
+    expect(screen.getByRole('cell', { name: 'Rejeté' })).toBeVisible();
+    expect(screen.queryByText(/le contrôle antivirus n[’']a pas pu être effectué/i)).not.toBeInTheDocument();
+  });
+
   it.each([
     { antivirusStatus: undefined },
     { antivirusStatus: AntivirusStatus.PENDING, xmlDownloadAvailable: false },
