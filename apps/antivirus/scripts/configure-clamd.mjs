@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { DEFAULT_SIGNATURE_MAX_AGE_HOURS, SIGNATURE_MAX_AGE_HOURS_LIMIT } from '../src/config.ts';
 import { CLAMD_MAX_SCAN_TIME_MS } from '../src/contract.ts';
 
 // scalingo-postbuild runs in the selected PROJECT_DIR build directory, after
@@ -58,6 +59,16 @@ export async function configure(root = process.cwd()) {
   }
   const profile = resolve(root, '.profile.d/010-clamav.sh');
   const startup = fixProcessTypeDetection(await readFile(profile, 'utf8'));
+  const freshclam = await readFile(resolve(root, 'clamav/conf/freshclam.conf'), 'utf8');
+  const notifyClamd = /^NotifyClamd[ \t]+\/app\/clamav\/conf\/clamd\.conf[ \t]*$/m;
+  if (!/^DatabaseDirectory[ \t]+\/app\/clamav\/data[ \t]*$/m.test(freshclam) || !notifyClamd.test(freshclam)) {
+    throw new Error('Unexpected generated FreshClam configuration: review upstream buildpack changes');
+  }
+  const refresh = await readFile(new URL('./refresh-signatures.sh', import.meta.url), 'utf8');
+  await writeFile(resolve(root, 'clamav/conf/freshclam-startup.conf'), freshclam.replace(notifyClamd, ''));
+  await writeFile(resolve(root, '.profile.d/015-antivirus-signatures.sh'), refresh
+    .replace('@DEFAULT_SIGNATURE_MAX_AGE_HOURS@', String(DEFAULT_SIGNATURE_MAX_AGE_HOURS))
+    .replace('@SIGNATURE_MAX_AGE_HOURS_LIMIT@', String(SIGNATURE_MAX_AGE_HOURS_LIMIT)));
   await writeFile(conf, applyPolicy(original));
   await writeFile(profile, startup);
   // VERSION's date uses the daemon timezone. This runs BEFORE 020-clamd.sh.

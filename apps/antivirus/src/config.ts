@@ -3,6 +3,9 @@ import { isAbsolute } from 'node:path';
 // Messages contain only developer-controlled setting names/rules, never values.
 export class ConfigurationError extends Error {}
 
+export const DEFAULT_SIGNATURE_MAX_AGE_HOURS = 48;
+export const SIGNATURE_MAX_AGE_HOURS_LIMIT = 72;
+
 export interface Config {
   host: string;
   port: number;
@@ -56,7 +59,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     socketPath,
     scanTimeoutMs: integer(env, 'SCAN_TIMEOUT_MS', 120000, 1000, 180000),
     probeTimeoutMs: integer(env, 'CLAMD_PROBE_TIMEOUT_MS', 3000, 100, 10000),
-    signatureMaxAgeMs: integer(env, 'SIGNATURE_MAX_AGE_HOURS', 48, 1, 72) * 3600000,
+    signatureMaxAgeMs: integer(
+      env, 'SIGNATURE_MAX_AGE_HOURS', DEFAULT_SIGNATURE_MAX_AGE_HOURS, 1, SIGNATURE_MAX_AGE_HOURS_LIMIT,
+    ) * 3600000,
     production,
   };
 }
