@@ -18,6 +18,7 @@ import { DataSource } from 'typeorm';
 import { ApiModule } from '../../src/api/api.module';
 import { PGBOSS } from '../../src/infra/queue/queue';
 import { InfraModule } from '@infra/infra.module';
+import { MasaProvider } from '@masa/masa.provider';
 import { InfraWithRealDbMockModule } from '../mock/infraWithRealDbMock.module';
 import { initTestContainerImports } from '../init/initTestContainer';
 import { getPostgresConnectionUri, startPostgresContainer } from '../testcontainer.config';
@@ -141,6 +142,30 @@ describe('MesuresController (e2e)', () => {
   }
 
   describe('GET /mesures - authorization', () => {
+    it('loads distinct STEU and SCL codes independently for all three intervenant roles', async () => {
+      const siret = '12345678901234';
+      await dataSource.query(
+        `INSERT INTO verseau.mv_steu_scl_itv (steu_cda, scl_cda, mo_itv_rfa, sat_itv_rfa, ae_itv_rfa)
+         VALUES ('STEU002', 'SCL001', $1, NULL, NULL),
+                ('STEU002', 'SCL002', NULL, $1, NULL),
+                ('STEU001', 'SCL001', NULL, NULL, $1),
+                ('', NULL, $1, NULL, NULL),
+                (NULL, '', $1, NULL, NULL),
+                ('STEU_OTHER', 'SCL_OTHER', '99999999999999', NULL, NULL)`,
+        [siret],
+      );
+
+      const masaProvider = app.get(MasaProvider);
+      await expect(masaProvider.findVSteuSclItvByItvRfa(siret)).resolves.toEqual({
+        ouvrageDepollutionCodes: ['STEU001', 'STEU002'],
+        systemeCollecteCodes: ['SCL001', 'SCL002'],
+      });
+      await expect(masaProvider.findVSteuSclItvByItvRfa('11111111111111')).resolves.toEqual({
+        ouvrageDepollutionCodes: [],
+        systemeCollecteCodes: [],
+      });
+    });
+
     it('returns 401 when no access token is provided', () => {
       return request(app.getHttpServer()).get('/mesures').expect(401);
     });

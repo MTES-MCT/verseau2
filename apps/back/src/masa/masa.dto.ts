@@ -232,13 +232,19 @@ export interface RolePrincipal {
   roleOrionId: number;
 }
 
-/** Droits STEU/SCL par SIRET intervenant — utilisé pour la validation des droits de dépôt */
+/** Droits STEU/SCL par codes — utilisés pour la validation des droits de dépôt */
 export interface VSteuSclItvResult {
   ouvrageDepollutionCode: string;
   systemeCollecteCode: string;
   maitreOuvrageSiret: string | null;
   prestataireAutosurveillanceSiret: string | null;
   agenceEauSiret: string | null;
+}
+
+/** Codes distincts et non vides des ouvrages autorisés pour un intervenant */
+export interface DroitsOuvragesParIntervenant {
+  ouvrageDepollutionCodes: string[];
+  systemeCollecteCodes: string[];
 }
 
 /** Point de mesure (PMO) — utilisé pour le dropdown de sélection */

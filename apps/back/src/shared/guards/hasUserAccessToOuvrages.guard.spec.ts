@@ -1,18 +1,10 @@
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { HasUserAccessToOuvragesGuard } from './hasUserAccessToOuvrages.guard';
-import type { IntervenantAuth, VSteuSclItvResult } from '@masa/masa.dto';
+import type { DroitsOuvragesParIntervenant, IntervenantAuth } from '@masa/masa.dto';
 
 const makeIntervenant = (itvCdn: number, itvRfa: string): IntervenantAuth => ({
   intervenantId: itvCdn,
   intervenantSiret: itvRfa,
-});
-
-const makeVSteuSclItv = (steuCda: string, sclCda = 'SCL001'): VSteuSclItvResult => ({
-  ouvrageDepollutionCode: steuCda,
-  systemeCollecteCode: sclCda,
-  maitreOuvrageSiret: null,
-  prestataireAutosurveillanceSiret: null,
-  agenceEauSiret: null,
 });
 
 describe('HasUserAccessToOuvragesGuard', () => {
@@ -25,7 +17,7 @@ describe('HasUserAccessToOuvragesGuard', () => {
 
   const mockMasaProvider = {
     findIntervenantById: jest.fn(),
-    findVSteuSclItvByItvRfa: jest.fn(),
+    findVSteuSclItvByItvRfa: jest.fn<Promise<DroitsOuvragesParIntervenant>, [string]>(),
   };
 
   function buildContext(user: unknown, request: Record<string, unknown> = {}): ExecutionContext {
@@ -67,7 +59,10 @@ describe('HasUserAccessToOuvragesGuard', () => {
 
   it("lève ForbiddenException si aucun ouvrage autorisé n'est trouvé", async () => {
     mockMasaProvider.findIntervenantById.mockResolvedValue(makeIntervenant(42, 'SIRET001'));
-    mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue([]);
+    mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue({
+      ouvrageDepollutionCodes: [],
+      systemeCollecteCodes: [],
+    });
     const context = buildContext({ itvCdn: 42 });
 
     await expect(guard.canActivate(context)).rejects.toThrow(ForbiddenException);
@@ -75,10 +70,10 @@ describe('HasUserAccessToOuvragesGuard', () => {
 
   it('attache les codes STEU et SCL autorisés à la requête et retourne true', async () => {
     mockMasaProvider.findIntervenantById.mockResolvedValue(makeIntervenant(42, 'SIRET001'));
-    mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue([
-      makeVSteuSclItv('STEU001', 'SCL001'),
-      makeVSteuSclItv('STEU002', 'SCL002'),
-    ]);
+    mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue({
+      ouvrageDepollutionCodes: ['STEU001', 'STEU002'],
+      systemeCollecteCodes: ['SCL001', 'SCL002'],
+    });
 
     const req: Record<string, unknown> = {};
     const context = buildContext({ itvCdn: 42 }, req);
@@ -90,47 +85,27 @@ describe('HasUserAccessToOuvragesGuard', () => {
     expect(req.authorizedSclCdas).toEqual(['SCL001', 'SCL002']);
   });
 
-  it('déduplique les codes STEU et SCL', async () => {
+  it.each([
+    { ouvrageDepollutionCodes: ['STEU001'], systemeCollecteCodes: [] },
+    { ouvrageDepollutionCodes: [], systemeCollecteCodes: ['SCL001'] },
+  ])("autorise l'accès si une seule liste contient des codes (%j)", async (droits) => {
     mockMasaProvider.findIntervenantById.mockResolvedValue(makeIntervenant(42, 'SIRET001'));
-    mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue([
-      makeVSteuSclItv('STEU001', 'SCL001'),
-      makeVSteuSclItv('STEU001', 'SCL001'), // duplicate
-    ]);
+    mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue(droits);
 
     const req: Record<string, unknown> = {};
     const context = buildContext({ itvCdn: 42 }, req);
 
-    await guard.canActivate(context);
-
-    expect(req.authorizedSteuCdas).toEqual(['STEU001']);
-    expect(req.authorizedSclCdas).toEqual(['SCL001']);
-  });
-
-  it("autorise l'accès si seulement des STEU sont disponibles (sans SCL)", async () => {
-    mockMasaProvider.findIntervenantById.mockResolvedValue(makeIntervenant(42, 'SIRET001'));
-    mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue([
-      {
-        ouvrageDepollutionCode: 'STEU001',
-        systemeCollecteCode: null,
-        maitreOuvrageSiret: null,
-        prestataireAutosurveillanceSiret: null,
-        agenceEauSiret: null,
-      },
-    ]);
-
-    const req: Record<string, unknown> = {};
-    const context = buildContext({ itvCdn: 42 }, req);
-
-    const result = await guard.canActivate(context);
-
-    expect(result).toBe(true);
-    expect(req.authorizedSteuCdas).toEqual(['STEU001']);
-    expect(req.authorizedSclCdas).toEqual([]);
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(req.authorizedSteuCdas).toEqual(droits.ouvrageDepollutionCodes);
+    expect(req.authorizedSclCdas).toEqual(droits.systemeCollecteCodes);
   });
 
   it('appelle findIntervenantById avec le bon itvCdn', async () => {
     mockMasaProvider.findIntervenantById.mockResolvedValue(makeIntervenant(99, 'SIRET999'));
-    mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue([makeVSteuSclItv('STEU001')]);
+    mockMasaProvider.findVSteuSclItvByItvRfa.mockResolvedValue({
+      ouvrageDepollutionCodes: ['STEU001'],
+      systemeCollecteCodes: ['SCL001'],
+    });
 
     const context = buildContext({ itvCdn: 99 }, {});
 
