@@ -188,7 +188,7 @@ const module = await Test.createTestingModule({
 ## Checklist
 
 1. Import `MasaModule` in your feature module
-2. Inject `MasaProvider` (not gateways) in your service constructor
+2. Inject `MasaProvider` in your service constructor for new reference reads
 3. Check `apps/back/src/masa/masa.provider.ts` for an existing method before extending the appropriate adapter
 4. New DTOs go in `@masa/masa.dto.ts`
 5. Add a MASA replacement TODO when the lookup is intended to move to that API
@@ -197,7 +197,6 @@ const module = await Test.createTestingModule({
 
 ## Anti-Patterns
 
-- **Injecting `RoseauGateway` or `LanceleauGateway` in domain services** -- breaks the migration strategy. When MASA API ships, you'd have to update every consumer instead of just `MasaProvider`.
+- **Bypassing `MasaProvider` for new reference reads** -- keep shared and dedicated gateways behind the facade so a source change does not require updating every consumer.
 - **Adding business logic to `MasaProvider`** -- put domain rules in the domain service.
-- **Using entity types from `@referentiel/` in domain code** -- use DTOs from `@masa/masa.dto.ts` instead. Entities are implementation details that will disappear.
-- **Bypassing `MasaProvider` with a dedicated gateway** -- keep the gateway behind the facade.
+- **Exposing persistence entities in new reference-data contracts** -- use DTOs from `@masa/masa.dto` instead.

@@ -64,9 +64,8 @@ import {
 } from './fromMasa.mapper';
 
 /**
- * MasaProvider est un service qui centralise tous les appels aux données live de la future API REST MASA.
- * Ce provider ne doit contenir aucune logique métier, mapping de données ou autre.
- * Il représente le contrat de la future API MASA.
+ * MasaProvider centralise les lectures de données de référence derrière le contrat de la future API REST MASA.
+ * Il peut adapter les résultats des gateways à ce contrat ; la logique métier reste dans les services appelants.
  */
 @Injectable()
 export class MasaProvider {

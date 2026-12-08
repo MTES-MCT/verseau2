@@ -61,7 +61,7 @@ pnpm --filter front exec eslint src/pages/conformite/ConformiteDashboard.tsx
 
 - **Pagination**: `createPaginationQuerySchema(SortByEnum)` in routes, `PaginationQuery` in service options
 - **Optional filters**: conditional spread `...(value ? { value } : {})` when building filter objects
-- **Authorization**: use the codes from `HasUserAccessToOuvragesGuard` to constrain any user-supplied filter. Resolve authorized codes to internal IDs when the query needs them. Return an empty page for an empty authorized scope; verify that detail IDs also belong to that scope.
+- **Authorization**: constrain requested ouvrage filters to the codes from `HasUserAccessToOuvragesGuard` and return an empty page when the authorized scope is empty. Check that the requested ouvrage is in scope before fetching its detail. If the route takes an internal ID, resolve the authorized SANDRE codes to internal IDs before comparing.
 - **Sorting**: `z.enum` for sortable columns in routes, camelCase->snake_case map in repository
 - **MasaProvider**: delegate to the dedicated data adapter and keep business rules in the service (see `masa-provider` skill)
 - **Table rendering**: `Badge` from DSFR for statuses, `formatDate` from `@lib/shared` for dates

@@ -78,9 +78,8 @@ export class Roseau<Domain>Repository implements Roseau<Domain>Gateway {
 
 Key points:
 
-- Inject `DataSource` directly (same as the original methods used)
-- Move associated private raw row interfaces/types along with the methods
-- The implementation is a straight cut-paste from `roseau.repository.ts`
+- Preserve the dependencies used by the moved methods. If they use an injected entity repository, keep that entity registered in `ReferentielModule`.
+- Move private raw row types used only by the extracted methods. Preserve the query behavior.
 
 ### Step 3 -- Remove methods from roseau.gateway.ts and roseau.repository.ts
 
@@ -107,7 +106,7 @@ constructor(
 ) {}
 ```
 
-3. Update pass-through methods to delegate to the new gateway:
+3. Delegate to the new gateway without changing the facade method's signature or result mapping:
 
 ```typescript
 async findSomething(filters: FiltersType): Promise<{ data: RowType[]; total: number }> {
@@ -133,12 +132,12 @@ import { Roseau<Domain>Repository } from './roseau/roseau<Domain>.repository';
 })
 ```
 
-### Step 6 -- Update e2e tests
+### Step 6 -- Update test wiring
 
-E2e tests that manually build a `TestingModule` with `MasaProvider` need the new gateway provider. Search for tests that provide `RoseauGateway` alongside `MasaProvider`:
+Search for `MasaProvider` in tests. Add the new gateway binding wherever a test manually wires the real `MasaProvider` instead of importing the production wiring:
 
 ```bash
-grep -rn "RoseauGateway" apps/back/test/ --include="*.e2e-spec.ts"
+grep -rnw --include="*.spec.ts" --include="*.e2e-spec*.ts" "MasaProvider" apps/back/src/ apps/back/test/
 ```
 
 For tests using `useExisting: RoseauRepository` pattern:
@@ -152,9 +151,7 @@ Roseau<Domain>Repository,
 { provide: Roseau<Domain>Gateway, useExisting: Roseau<Domain>Repository },
 ```
 
-For tests using `useClass: RoseauGatewayTestMock` pattern -- only update if `MasaProvider` is also in that test module's providers. If `MasaProvider` is not present, no change needed.
-
-**Unit tests** that mock `MasaProvider` directly (with `useValue`) need no changes -- the public API of `MasaProvider` is unchanged.
+Tests that replace `MasaProvider` with a mock (such as `useValue`) do not need its constructor dependencies.
 
 ## Checklist
 
@@ -164,7 +161,7 @@ For tests using `useClass: RoseauGatewayTestMock` pattern -- only update if `Mas
 4. [ ] Remove methods, raw row types, and unused imports from `roseau.repository.ts`
 5. [ ] Update `masa.provider.ts` (import, inject, delegate)
 6. [ ] Register + export in `referentiel.module.ts`
-7. [ ] Update e2e tests that build `MasaProvider` manually
+7. [ ] Update tests that wire the real `MasaProvider` manually
 8. [ ] Run `pnpm test` -- all suites must pass
 
 ## Naming Convention
@@ -181,4 +178,4 @@ Use the camelCase domain name appended to `roseau`. Existing extractions include
 - **Putting the new gateway outside `referentiel/roseau/`** -- these are still roseau data access concerns, keep them co-located
 - **Changing the MasaProvider public API** -- this is a pure internal refactor; consumers must not be affected
 - **Forgetting to export from referentiel.module.ts** -- MasaModule imports ReferentielModule and needs visibility on the new Symbol
-- **Forgetting e2e tests** -- any test that manually constructs `MasaProvider` in a `TestingModule` will fail with a DI error if the new gateway is missing
+- **Forgetting manual test bindings** -- a test that wires the real `MasaProvider` needs the new gateway token in its module
