@@ -494,6 +494,7 @@ export class AgenceEauClientTestMock {
  */
 export class MasaProviderTestMock {
   private readonly agContact: Agent = {
+    agCdn: 700,
     principalIdentifiant: 1000,
     intervenantId: 100,
     nom: 'Doe',

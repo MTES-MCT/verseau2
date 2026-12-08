@@ -2,6 +2,7 @@ import { MiddlewareConsumer, Module, RequestMethod } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { DossierModule } from '@dossier/dossier.module';
+import { AutosurveillanceExportModule } from '@dossier/autosurveillanceExport/autosurveillanceExport.module';
 import { InfraModule } from '@infra/infra.module';
 import { ReferentielModule } from '@referentiel/referentiel.module';
 import { FrontendStaticModule } from './frontend/frontend-static.module';
@@ -22,6 +23,7 @@ import { MonitoringModule } from '../monitoring/monitoring.module';
     AuthenticationModule,
     FrontendStaticModule,
     DossierModule,
+    AutosurveillanceExportModule,
     InfraModule,
     ReferentielModule,
     IndicateursModule,

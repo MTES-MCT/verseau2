@@ -110,6 +110,7 @@ export class LanceleauRepository implements LanceleauGateway {
       return null;
     }
     return {
+      agCdn: ag.agCdn,
       intervenantId: ag.itvCdn,
       principalIdentifiant: ag.prCdn,
       mail: ag.agMailLb?.trim() || null,
