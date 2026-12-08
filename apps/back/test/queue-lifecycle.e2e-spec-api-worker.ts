@@ -31,6 +31,17 @@ describe('Production queue lifecycle', () => {
   it('initializes queues before consumers and stops pg-boss before closing TypeORM', async () => {
     const container = await startPostgresContainer({ new: true });
     const prefix = 'antivirus_lifecycle';
+    const processFileQueue = resolveQueueName(QueueName.process_file, prefix);
+    const legacyDeadLetter = resolveQueueName('legacy_file_errors', prefix);
+    const setupBoss = new PgBoss({ connectionString: container.getConnectionUri() });
+    await setupBoss.start();
+    try {
+      await setupBoss.createQueue(legacyDeadLetter);
+      await setupBoss.createQueue(processFileQueue, { deadLetter: legacyDeadLetter });
+    } finally {
+      await setupBoss.stop();
+    }
+
     const app = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({
@@ -69,13 +80,13 @@ describe('Production queue lifecycle', () => {
         Object.values(QueueName).map((name) => boss.getQueue(resolveQueueName(name, prefix))),
       );
       expect(queues.every((queue) => Boolean(queue))).toBe(true);
-      expect(await boss.getQueue(resolveQueueName(QueueName.process_file, prefix))).toMatchObject({
+      expect(await boss.getQueue(processFileQueue)).toMatchObject({
         retryLimit: 3,
         retryDelay: 30,
         retryBackoff: true,
         retryDelayMax: 120,
         expireInSeconds: 300,
-        deadLetter: resolveQueueName(QueueName.process_file_failed, prefix),
+        deadLetter: null,
       });
       expect(await boss.getQueue(resolveQueueName(QueueName.antivirus_scan, prefix))).toMatchObject({
         retryLimit: 3,

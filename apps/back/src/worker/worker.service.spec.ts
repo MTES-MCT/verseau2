@@ -17,7 +17,7 @@ import { EmailTemplate } from '@notification/notification';
 import { performance } from 'node:perf_hooks';
 
 describe('WorkerService', () => {
-  const activeQueues = Object.values(QueueName).filter((name) => name !== QueueName.process_file_failed);
+  const queueNames = Object.values(QueueName);
   type TestJob = {
     id: string;
     data: {
@@ -81,15 +81,14 @@ describe('WorkerService', () => {
     return { work, handlers, logger, process, send, cleanup, runWith };
   }
 
-  it('registers active queue workers with batchSize 1, without a removed file finalizer', async () => {
+  it('registers a worker for every queue with batchSize 1', async () => {
     const { work } = await setup();
 
-    expect(work).toHaveBeenCalledTimes(activeQueues.length);
+    expect(work).toHaveBeenCalledTimes(queueNames.length);
 
-    for (const queueName of activeQueues) {
+    for (const queueName of queueNames) {
       expect(work).toHaveBeenCalledWith(queueName, { batchSize: 1, includeMetadata: true }, expect.any(Function));
     }
-    expect(work).not.toHaveBeenCalledWith(QueueName.process_file_failed, expect.anything(), expect.anything());
   });
 
   it.each([QueueName.antivirus_scan])('forwards queue retry metadata and cancellation to %s', async (queueName) => {
@@ -109,7 +108,7 @@ describe('WorkerService', () => {
     expect(process).toHaveBeenCalledWith(data);
   });
 
-  it.each(activeQueues)('logs a propagated %s failure once and preserves it for retry', async (queueName) => {
+  it.each(queueNames)('logs a propagated %s failure once and preserves it for retry', async (queueName) => {
     const { handlers, logger, process, send, cleanup, runWith } = await setup();
     const error = new Error('Unexpected processing failure');
     process.mockRejectedValue(error);
@@ -166,7 +165,7 @@ describe('WorkerService', () => {
     }
   });
 
-  it.each(activeQueues)('logs %s start and completion at the operational level', async (queueName) => {
+  it.each(queueNames)('logs %s start and completion at the operational level', async (queueName) => {
     const { handlers, logger } = await setup();
     const handler = handlers.get(queueName);
     if (!handler) {

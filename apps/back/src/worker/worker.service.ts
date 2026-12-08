@@ -24,7 +24,6 @@ export class WorkerService implements OnModuleInit {
     [QueueName.antivirus_scan]: { batchSize: 1 },
     [QueueName.antivirus_scan_failed]: { batchSize: 1 },
     [QueueName.process_file]: { batchSize: 1 },
-    [QueueName.process_file_failed]: { batchSize: 1 },
     [QueueName.cleanup_depot_upload]: { batchSize: 1 },
     [QueueName.email]: { batchSize: 1 },
     [QueueName.send_to_sftp]: { batchSize: 1 },
