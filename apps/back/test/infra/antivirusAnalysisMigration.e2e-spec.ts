@@ -1,6 +1,7 @@
 import { AddAntivirusAnalysis1793836800000 } from '@infra/migrations/1793836800000-AddAntivirusAnalysis';
 import { AddIgnoredAntivirusStatus1793923200000 } from '@infra/migrations/1793923200000-AddIgnoredAntivirusStatus';
 import { AddLegacyUnverifiedAntivirusStatus1794009600000 } from '@infra/migrations/1794009600000-AddLegacyUnverifiedAntivirusStatus';
+import { AddDepotErrorValues1794096000000 } from '@infra/migrations/1794096000000-AddDepotErrorValues';
 import { DepotError } from '@dossier/depot/depotError';
 import { AntivirusStatus, ControleSandreStatus, ControleStatus, DepotStatus, DepotStep } from '@lib/dossier';
 import { DataSource, Table } from 'typeorm';
@@ -37,7 +38,7 @@ describe('Antivirus analysis migrations (PostgreSQL)', () => {
 
   afterAll(stopPostgresContainer);
 
-  async function seedExistingDepot() {
+  async function createDepotTable(errors = Object.values(DepotError)) {
     const runner = dataSource.createQueryRunner();
     try {
       await runner.createTable(
@@ -54,7 +55,7 @@ describe('Antivirus analysis migrations (PostgreSQL)', () => {
               enum: Object.values(DepotStatus),
               default: "'EN_COURS_DE_TRAITEMENT'",
             },
-            { name: 'error', type: 'enum', enum: Object.values(DepotError), isNullable: true },
+            { name: 'error', type: 'enum', enum: errors, isNullable: true },
             { name: 'controle_status', type: 'enum', enum: Object.values(ControleStatus), isNullable: true },
             {
               name: 'controle_sandre_status',
@@ -68,8 +69,42 @@ describe('Antivirus analysis migrations (PostgreSQL)', () => {
     } finally {
       await runner.release();
     }
+  }
+
+  async function seedExistingDepot() {
+    await createDepotTable();
     await dataSource.createQueryBuilder().insert().into('depot').values({ id: 'dep_test' }).execute();
   }
+
+  it('accepts new rejection reasons after upgrading an empty pre-antivirus depot table', async () => {
+    await connect([...migrations, AddLegacyUnverifiedAntivirusStatus1794009600000, AddDepotErrorValues1794096000000]);
+    // Freeze the old labels so this fixture does not already contain the values being migrated.
+    await createDepotTable([
+      DepotError.UPLOAD_FAILED,
+      DepotError.ENQUEUE_FAILED,
+      DepotError.DROITS_INSUFFISANTS,
+      DepotError.FLUX_QUALIFIE_INTERDIT,
+      DepotError.SANDRE_UPLOAD_FAILED,
+      DepotError.SANDRE_POLL_TIMEOUT,
+      DepotError.SANDRE_POLL_FAILED,
+      DepotError.CONTROLE_METIER_TECHNICAL_FAILURE,
+    ]);
+    await dataSource.runMigrations({ transaction: 'each' });
+
+    const errors = Object.values(DepotError).sort();
+    await dataSource
+      .createQueryBuilder()
+      .insert()
+      .into('depot', ['id', 'status', 'error'])
+      .values(errors.map((error) => ({ id: `dep_${error}`, status: DepotStatus.REJETE, error })))
+      .execute();
+    const rows = await dataSource
+      .createQueryBuilder()
+      .select('error')
+      .from('depot', 'depot')
+      .getRawMany<{ error: DepotError }>();
+    expect(rows.map(({ error }) => error).sort()).toEqual(errors);
+  });
 
   it('upgrades a previously migrated database and rolls bypass evidence back to pending', async () => {
     await connect([AddAntivirusAnalysis1793836800000]);

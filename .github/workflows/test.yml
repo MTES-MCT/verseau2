@@ -21,6 +21,7 @@ jobs:
     outputs:
       has_changes: ${{ steps.matrix.outputs.has_changes }}
       workspaces: ${{ steps.matrix.outputs.workspaces }}
+      antivirus: ${{ steps.filter.outputs.antivirus }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -46,6 +47,8 @@ jobs:
               - 'apps/front/**'
             back:
               - 'apps/back/**'
+            antivirus:
+              - 'apps/antivirus/**'
 
       - name: Select workspaces to test
         id: matrix
@@ -130,6 +133,36 @@ jobs:
       - name: Run tests
         if: matrix.workspace != 'back'
         run: pnpm --filter ${{ matrix.workspace }} run --if-present test
+
+  antivirus:
+    needs: changes
+    if: needs.changes.outputs.antivirus == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/antivirus
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/antivirus/package.json
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build scanner
+        run: pnpm run build
+
+      - name: Run scanner tests
+        run: pnpm test
 
   browser-e2e:
     if: >-
