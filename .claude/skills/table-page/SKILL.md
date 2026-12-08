@@ -18,16 +18,16 @@ Reference implementation: **conformite** feature (commit `d457346a`).
 | 1    | `src/<domain>/<domain>.dto.ts`                      | Zod schemas for list item + detail + `createPaginatedResponseSchema`              | `src/conformite/conformite.dto.ts` |
 | 2    | `src/routes/<domain>.routes.ts`                     | Route definitions: list (with `createPaginationQuerySchema(SortByEnum)`) + detail | `src/routes/conformite.routes.ts`  |
 | 3    | `src/index.ts`                                      | Re-export both new files                                                          | —                                  |
-| 4    | Build: `npm run build --workspace=packages/dossier` |                                                                                   |                                    |
+| 4    | Build: `pnpm --filter @lib/dossier build`            |                                                                                   |                                    |
 
 ### 2. Backend (`apps/back/`)
 
 | Step | File                                          | What to do                                                                                                                  | Reference                                  |
 | ---- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
 | 5    | `src/masa/masa.dto.ts`                        | Internal `Filters` (extends `PaginationQuery`), `Row` (may extend shared DTO with extra fields), `DetailRow` types          | `src/masa/masa.dto.ts`                     |
-| 6    | `src/referentiel/roseau/roseau.gateway.ts`    | Add `find<Domain>` + `find<Domain>Detail` method signatures                                                                 | `src/referentiel/roseau/roseau.gateway.ts` |
-| 7    | `src/referentiel/roseau/roseau.repository.ts` | SQL implementation: parameterized queries, sort column mapping (camelCase->snake_case), WHERE clauses, COUNT + LIMIT/OFFSET | `findConformiteSteu`                       |
-| 8    | `src/masa/masa.provider.ts`                   | Pass-through methods with `TODO: Remplacer par appel ... API MASA` comment                                                  | `src/masa/masa.provider.ts`                |
+| 6    | `src/referentiel/roseau/roseau<Domain>.gateway.ts` | Add list and detail methods to the dedicated gateway; reuse the existing pair when it owns the queries | `src/referentiel/roseau/roseauConformite.gateway.ts` |
+| 7    | `src/referentiel/roseau/roseau<Domain>.repository.ts` | Use parameterized queries, an allowlist of sort columns, and the same scope and filters for count and page queries | `src/referentiel/roseau/roseauConformite.repository.ts` |
+| 8    | `src/masa/masa.provider.ts` and `src/referentiel/referentiel.module.ts` | Bind and export any new gateway in `ReferentielModule`; inject the gateway in `MasaProvider` and delegate to it | `src/masa/masa.provider.ts` |
 | 9    | `src/<domain>/<domain>.service.ts`            | Auth resolution (CDAs->CDNs), filter construction with conditional spread, delegate to masaProvider                         | `src/conformite/conformite.service.ts`     |
 | 10   | `src/<domain>/<domain>.mapper.ts`             | Transform internal `Row` -> public `Dto` (strip internal-only fields)                                                       | `src/conformite/conformite.mapper.ts`      |
 | 11   | `src/<domain>/<domain>.controller.ts`         | `@UseGuards(MeGuard, HasUserAccessToOuvragesGuard)`, `ZodValidationPipe`, `RouteResponse<typeof route>`                     | `src/conformite/conformite.controller.ts`  |
@@ -50,17 +50,20 @@ Reference implementation: **conformite** feature (commit `d457346a`).
 
 ### 4. Lint
 
+Run from the repository root, substituting paths relative to each workspace. These checks do not apply fixes.
+
 ```bash
-npm run lint --workspace=apps/back && npm run lint --workspace=apps/front
+pnpm --filter back exec eslint src/conformite/conformite.controller.ts src/conformite/conformite.service.ts
+pnpm --filter front exec eslint src/pages/conformite/ConformiteDashboard.tsx
 ```
 
 ## Key Patterns
 
 - **Pagination**: `createPaginationQuerySchema(SortByEnum)` in routes, `PaginationQuery` in service options
 - **Optional filters**: conditional spread `...(value ? { value } : {})` when building filter objects
-- **Authorization**: retrieve authorizedSteuCdas and authorizedSclCdas from HasUserAccessToOuvragesGuard and optionally resolve user CDAs to internal CDNs via `masaProvider.findSteuBatchBySandreCdas()` before querying
+- **Authorization**: use the codes from `HasUserAccessToOuvragesGuard` to constrain any user-supplied filter. Resolve authorized codes to internal IDs when the query needs them. Return an empty page for an empty authorized scope; verify that detail IDs also belong to that scope.
 - **Sorting**: `z.enum` for sortable columns in routes, camelCase->snake_case map in repository
-- **MasaProvider**: pure pass-through, no business logic (see `masa-provider` skill)
+- **MasaProvider**: delegate to the dedicated data adapter and keep business rules in the service (see `masa-provider` skill)
 - **Table rendering**: `Badge` from DSFR for statuses, `formatDate` from `@lib/shared` for dates
 - **Detail modals**: DSFR `createModal()` pattern (see `ConformiteDetailModal`)
 

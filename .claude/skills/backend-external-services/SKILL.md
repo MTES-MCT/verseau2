@@ -48,4 +48,4 @@ pnpm --filter back test:unit worker.service.spec.ts diffusionRapportProcessor.se
 pnpm --filter back test:e2e:api-worker --runTestsByPath test/dossier/dossier.e2e-spec-api-worker.ts
 ```
 
-Use the API+worker command when crossing the queue boundary; it requires Docker and the backend test database setup. For browser-stack changes, use the `e2e` skill and `pnpm test:e2e`. For incoming routes or database gateways, use `backend-api-layers`; for Nest test setup, use `nestjs-testing`.
+Use the API+worker command when crossing the queue boundary; it requires Docker and the backend test database setup. For browser-stack changes, see [the E2E guide](../../../e2e/README.md) and run `pnpm test:e2e`. For incoming routes or database gateways, use `backend-api-layers`; for Nest test setup, use `nestjs-testing`.

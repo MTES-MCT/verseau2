@@ -1,26 +1,25 @@
 ---
 name: extract-roseau-gateway
-description: Extracts methods from the monolithic RoseauGateway/RoseauRepository into a dedicated gateway/repository pair within the same folder. Use this when moving domain-specific methods out of roseau.gateway into their own gateway.
+description: Moves domain-specific methods from the shared RoseauGateway/RoseauRepository to a dedicated pair in the same folder.
 ---
 
 # Extract Roseau Gateway Skill
 
-Refactors the monolithic `RoseauGateway` / `RoseauRepository` by moving a group of related methods into a new, dedicated gateway + repository pair. The new files stay in the same `referentiel/roseau/` folder.
+Move related methods from the shared `RoseauGateway` / `RoseauRepository` to a dedicated pair in `referentiel/roseau/`. Reuse the destination pair if it already serves that domain. The steps below cover creating a new pair; skip new provider wiring when reusing one.
 
 ## When to Use
 
-- `roseau.gateway.ts` and `roseau.repository.ts` contain methods that belong to a specific domain (e.g. transmission, conformite, bilan)
-- You want to reduce the size of the monolithic gateway and improve separation of concerns
-- The methods being extracted share a common domain concept
+- `roseau.gateway.ts` and `roseau.repository.ts` still contain a group of methods owned by a specific domain
+- Cross-domain lookups should stay in the shared pair
 
 ## Architecture
 
 ```
 apps/back/src/referentiel/roseau/
-  roseau.gateway.ts                  # Monolithic interface (shrinks)
-  roseau.repository.ts               # Monolithic implementation (shrinks)
-  roseau<Domain>.gateway.ts          # NEW: extracted interface + Symbol
-  roseau<Domain>.repository.ts       # NEW: extracted implementation
+  roseau.gateway.ts                  # Shared interface
+  roseau.repository.ts               # Shared implementation
+  roseau<Domain>.gateway.ts          # Domain interface + Symbol
+  roseau<Domain>.repository.ts       # Domain implementation
 ```
 
 The `MasaProvider` facade is updated to inject the new gateway alongside the existing `RoseauGateway`.
@@ -170,7 +169,7 @@ For tests using `useClass: RoseauGatewayTestMock` pattern -- only update if `Mas
 
 ## Naming Convention
 
-Use camelCase domain name appended to `roseau`:
+Use the camelCase domain name appended to `roseau`. Existing extractions include:
 
 - `roseauTransmission.gateway.ts` / `RoseauTransmissionGateway`
 - `roseauConformite.gateway.ts` / `RoseauConformiteGateway`

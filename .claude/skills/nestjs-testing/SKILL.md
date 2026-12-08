@@ -10,35 +10,37 @@ description: Creates unit and e2e tests for NestJS applications using Jest and S
 - **Framework**: NestJS with `@nestjs/testing`
 - **Testing Framework**: Jest with `ts-jest`
 - **HTTP Testing**: Supertest
-- **Mocking**: `@golevelup/ts-jest` for deep mocking with `createMock<T>()`
+- **Mocking**: `createMock<T>()` from `@golevelup/ts-jest` for typed deep mocks, plus Jest stubs and spies
 - **E2E Database**: `@testcontainers/postgresql` for isolated database tests
 
 ## Conventions
 
 - Unit tests alongside source files: `*.spec.ts`
-- E2E tests in `test/` directory: `*.e2e-spec.ts`
-- Use `createMock<T>()` from `@golevelup/ts-jest` for all mocking (type-safe deep mocks)
+- Backend integration tests under `apps/back/test/`: `*.e2e-spec.ts` for standard E2E, `*.e2e-spec-api-worker.ts` for real queue execution
+- Use `createMock<T>()` for injected dependencies with a broad interface, a small `jest.fn()` stub for a narrow dependency, and `jest.spyOn()` to replace one method on an existing instance. Use `jest.mock()` when the boundary is a module import rather than an injected provider.
 - Use `beforeEach()` for per-test setup, `beforeAll()`/`afterAll()` for e2e app lifecycle
 
 ## Running Tests
 
-All commands must be run from `apps/back/`.
+Run from the repository root. The workspace scripts supply the Node flags needed by the backend’s ESM dependencies. Paths passed to `--runTestsByPath` are relative to `apps/back/`.
 
 ```bash
 # All unit tests
-npx jest
+pnpm --filter back test:unit
 
-# All e2e tests
-npx jest --config ./test/jest-e2e.json
+# Standard E2E and architecture tests
+pnpm --filter back test:e2e
 
-# Specific unit test file
-npx jest -- src/cats/cats.service.spec.ts
+# API + worker E2E
+pnpm --filter back test:e2e:api-worker
 
-# Specific e2e test file
-npx jest --config ./test/jest-e2e.json -- test/shared/logger.service.e2e-spec.ts
+# Specific files
+pnpm --filter back test:unit --runTestsByPath src/worker/worker.service.spec.ts
+pnpm --filter back test:e2e --runTestsByPath test/mesures/mesures.e2e-spec.ts
+pnpm --filter back test:e2e:api-worker --runTestsByPath test/dossier/dossier.e2e-spec-api-worker.ts
 
 # Specific test case by name
-npx jest -t "should return all cats" -- src/cats/cats.service.spec.ts
+pnpm --filter back test:unit --runTestsByPath src/worker/worker.service.spec.ts -t "registers every queue worker"
 ```
 
 ## Unit Test Pattern (Service / Controller)
@@ -47,39 +49,39 @@ npx jest -t "should return all cats" -- src/cats/cats.service.spec.ts
 import { Test, TestingModule } from '@nestjs/testing';
 import { createMock, DeepMocked } from '@golevelup/ts-jest';
 import { CatsService } from './cats.service';
-import { CatsRepository } from './cats.repository';
+import { CatsGateway } from './cats.gateway';
 
 describe('CatsService', () => {
   let service: CatsService;
-  let repository: DeepMocked<CatsRepository>;
+  let gateway: DeepMocked<CatsGateway>;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         CatsService,
         {
-          provide: CatsRepository,
-          useValue: createMock<CatsRepository>(),
+          provide: CatsGateway,
+          useValue: createMock<CatsGateway>(),
         },
       ],
     }).compile();
 
     service = module.get<CatsService>(CatsService);
-    repository = module.get(CatsRepository);
+    gateway = module.get(CatsGateway);
   });
 
   it('should return all cats', async () => {
     const expectedCats = [{ id: 1, name: 'Fluffy' }];
-    repository.findAll.mockResolvedValue(expectedCats);
+    gateway.findAll.mockResolvedValue(expectedCats);
 
     const result = await service.findAll();
 
     expect(result).toEqual(expectedCats);
-    expect(repository.findAll).toHaveBeenCalled();
+    expect(gateway.findAll).toHaveBeenCalled();
   });
 
   it('should throw NotFoundException when cat not found', async () => {
-    repository.findOne.mockResolvedValue(null);
+    gateway.findOne.mockResolvedValue(null);
 
     await expect(service.findOne(999)).rejects.toThrow();
   });
@@ -127,7 +129,7 @@ describe('AuthGuard', () => {
 
 ## SQL Queries in E2E Tests
 
-Never use raw `dataSource.query()` for INSERTs. Use typed seed helpers from `test/createReferentielDataset.ts`: `seedSteu`, `seedResa`, `seedCpy`, `seedStchan`, `seedTltobl`, `seedAga`, etc.
+Prefer typed seed helpers from `apps/back/test/createReferentielDataset.ts`: `seedSteu`, `seedResa`, `seedCpy`, `seedStchan`, `seedTltobl`, `seedAga`, etc.
 
 ```typescript
 // Correct
@@ -135,56 +137,27 @@ await seedSteu(dataSource, 1, 'STEU001');
 await seedResa(dataSource, 1, 1, 2023, '1313', 100);
 ```
 
-Raw `dataSource.query()` is only acceptable for `DELETE` cleanup in `beforeEach`. If a helper is missing columns, extend it with an optional `options` object (see `seedSteu` for example).
+Extend an existing helper when a reusable fixture needs more columns. For test-specific data that the helpers don't model, use parameterized SQL and clean up those rows between tests. See `test/mesures/mesures.e2e-spec.ts` for fixtures in `verseau.mv_steu_scl_itv`.
 
-## E2E Test Pattern (Testcontainers)
+## Standard E2E (HTTP and Database)
 
-```typescript
-import * as dotenv from 'dotenv';
-import path from 'path';
+`apps/back/test/jest-e2e.json` uses PostgreSQL Testcontainers and maps pg-boss to a mock. Use [the Mesures spec](../../../apps/back/test/mesures/mesures.e2e-spec.ts) as a working reference:
 
-dotenv.config({
-  path: path.join(__dirname, 'test.envfile'),
-  override: true,
-});
+1. Load `apps/back/test/test.envfile` and set any suite-specific env flags before importing application modules that read configuration. For a spec in `test/<feature>/`, the env file is `../test.envfile` relative to the spec.
+2. In `beforeAll()`, call `startPostgresContainer()` and pass `getPostgresConnectionUri()` to `initTestContainerImports()`. Compile with `ApiModule`, override `InfraModule` with `InfraWithRealDbMockModule`, and mock the queue or outbound providers as the test requires.
+3. Configure cookie parsing and the relevant authentication setup before `app.init()`. For authorization tests, keep the access guards active and stub token validation with the identity needed for the scenario.
+4. Get the `DataSource` from the testing module, create baseline fixtures once, and reseed or clear per-test data in hooks. Close the app in `afterAll()`.
 
-import { INestApplication } from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
-import request from 'supertest';
-import type { App } from 'supertest/types';
-import cookieParser from 'cookie-parser';
-import { ApiModule } from '../src/api/api.module';
-import { startPostgresContainer, getPostgresConnectionUri } from './testcontainer.config';
-import { initTestContainerImports } from './init/initTestContainer';
+## API + Worker E2E (Real Queue)
 
-describe('Cats (e2e)', () => {
-  let app: INestApplication<App>;
+Use `test:e2e:api-worker` when the assertion depends on a job being consumed by the worker. `apps/back/test/jest-e2e-api-worker.json` selects `*.e2e-spec-api-worker.ts`. These tests require Docker and use a test PostgreSQL database for real pg-boss execution.
 
-  beforeAll(async () => {
-    await startPostgresContainer();
-    const connectionUri = getPostgresConnectionUri();
+Follow [the Dossier API+worker spec](../../../apps/back/test/dossier/dossier.e2e-spec-api-worker.ts):
 
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [...initTestContainerImports(connectionUri), ApiModule],
-    })
-      .overrideProvider(PGBOSS)
-      .useValue(null)
-      .compile();
-
-    app = moduleFixture.createNestApplication({ logger: false });
-    app.use(cookieParser());
-    await app.init();
-  });
-
-  afterAll(async () => {
-    await app.close();
-  });
-
-  it('/GET cats (200)', () => {
-    return request(app.getHttpServer()).get('/cats').expect(200);
-  });
-});
-```
+1. Load test configuration before application imports. Start pg-boss against the test database and provision queues before the worker starts consuming.
+2. Boot `ApiModule` and `WorkerModule` together. Wire `PGBOSS` and `QueueGateway` to the real test queue, and stub external boundaries with the shared test mocks. The Dossier suite installs `AuthenticationMiddleware` after cookie parsing and before `app.init()`.
+3. Seed the minimum data for the job. Use `waitForJobCompletion` from `apps/back/test/mock/queueTestHelper.ts` and assert the persisted result or captured outbound call.
+4. Stop pg-boss before closing its database dependencies.
 
 ## Overrides (E2E)
 
@@ -216,7 +189,7 @@ const logger = await app.resolve(LoggerService);
 ## Workflow
 
 1. **Identify**: Determine what needs testing (service, controller, guard, etc.)
-2. **Setup**: Create test file with correct extension (`.spec.ts` or `.e2e-spec.ts`)
-3. **Mock**: Use `createMock<T>()` for dependencies
+2. **Setup**: Choose the test mode and its file suffix
+3. **Mock**: Stub the relevant boundaries and keep the behavior under test real
 4. **Implement**: Cover success paths, error handling, and edge cases
-5. **Validate**: Run the specific test file with `npx jest -- path/to/file.spec.ts` from `apps/back/`
+5. **Validate**: Run the matching workspace script with `--runTestsByPath` as shown above
