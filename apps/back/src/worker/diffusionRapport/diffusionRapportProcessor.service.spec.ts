@@ -126,7 +126,9 @@ describe('DiffusionRapportProcessorService', () => {
       copy: jest.fn(),
       delete: jest.fn(),
       upload: jest.fn().mockResolvedValue(undefined),
+      uploadStream: jest.fn(),
       download: jest.fn().mockResolvedValue(xmlBuffer),
+      downloadStream: jest.fn(),
     };
 
     agencyTransferClient = {

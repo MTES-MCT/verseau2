@@ -122,6 +122,14 @@ function App() {
               }
             />
             <Route
+              path={AppRoutes.DEPOT_EXPORTS}
+              element={
+                <ProtectedRoute>
+                  <DepotDownloadPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path={AppRoutes.DEPOT_DETAILS}
               element={
                 <ProtectedRoute>

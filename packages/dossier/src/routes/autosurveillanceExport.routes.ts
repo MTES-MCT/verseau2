@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { createPaginatedResponseSchema, createPaginationQuerySchema } from '../shared/pagination.schema';
 import { OuvrageType } from './mesures.routes';
 import type { RouteDefinition } from './route.types';
 
@@ -40,6 +41,21 @@ export const AutosurveillanceExportRequestSchema = z
   );
 
 const exportParams = z.object({ exportId: z.uuid() });
+
+const exportListItemSchema = exportParams.extend({
+  libelle: z.string(),
+  dateDebutPeriode: z.iso.date(),
+  dateFinPeriode: z.iso.date(),
+  status: AutosurveillanceExportStatus,
+  expiresAt: z.iso.datetime(),
+});
+
+export const listAutosurveillanceExports = {
+  method: 'GET',
+  path: '/depot/exports',
+  query: createPaginationQuerySchema().pick({ page: true, pageSize: true }),
+  response: createPaginatedResponseSchema(exportListItemSchema),
+} as const satisfies RouteDefinition;
 
 export const submitAutosurveillanceExport = {
   method: 'POST',

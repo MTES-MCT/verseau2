@@ -11,8 +11,9 @@ import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { LoggerService } from '@shared/logger/logger.service';
 import { sanitizeFilename } from '@shared/schema/filename.service';
-import type { ExportForm } from './autosurveillanceExport.gateway';
-import type { ExportFile, ExportStatus, VerseauExportProvider } from './verseauExport.provider';
+import type { ExportForm, ExportStatus } from './autosurveillanceExport.gateway';
+import { getVerseauExportBaseUrl } from './verseauExport.config';
+import type { ExportFile, VerseauExportProvider } from './verseauExport.provider';
 
 const EXPORT_PATH = 'api/v1/export-xml';
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -58,15 +59,12 @@ export class VerseauExportClient implements VerseauExportProvider {
     this.logger.setContext(VerseauExportClient.name);
   }
 
-  requireConfiguration(): void {
-    this.getSettings();
-  }
-
-  async submit(exportId: string, agCdn: number, form: ExportForm): Promise<void> {
+  async submit(exportId: string, agCdn: number, form: ExportForm, signal?: AbortSignal): Promise<void> {
     // Provisional wire values: OpenAPI gives the field names and string types, but no examples or enums.
     const { response } = await this.request('submit', exportId, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal,
       body: JSON.stringify({
         exportId,
         libelle: form.libelle,
@@ -146,34 +144,13 @@ export class VerseauExportClient implements VerseauExportProvider {
     return { stream: Readable.from(this.readBody(response, MAX_FILE_BYTES), { objectMode: false }), filename, type };
   }
 
-  private getSettings() {
-    const token = this.config.get<string>('VERSEAU_EXPORT_TOKEN')?.trim() ?? '';
-    const url = this.config.get<string>('VERSEAU_EXPORT_BASE_URL')?.trim() ?? '';
-    try {
-      const base = new URL(url.endsWith('/') ? url : `${url}/`);
-      const localHttp = base.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
-      if (
-        (base.protocol === 'https:' || localHttp) &&
-        !base.username &&
-        !base.password &&
-        !base.search &&
-        !base.hash
-        // /^[A-Za-z0-9._~+/-]+=*$/.test(token)
-      ) {
-        return { base, token };
-      }
-    } catch {
-      // Invalid deployment settings disable this feature without preventing API startup.
-    }
-    throw new ServiceUnavailableException('Le téléchargement des données d’autosurveillance n’est pas configuré.');
-  }
-
   private async request(
     operation: Operation,
     exportId: string,
     init: RequestInit,
   ): Promise<{ response: Response; timeout: AbortSignal }> {
-    const { base, token } = this.getSettings();
+    const base = getVerseauExportBaseUrl(this.config);
+    const token = this.config.get<string>('VERSEAU_EXPORT_TOKEN')?.trim() ?? '';
     const path = operation === 'submit' ? EXPORT_PATH : `${EXPORT_PATH}/${exportId}/${operation}`;
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${token}`);

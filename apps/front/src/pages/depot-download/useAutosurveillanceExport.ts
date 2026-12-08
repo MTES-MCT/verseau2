@@ -1,17 +1,44 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { getAutosurveillanceExportStatus } from '@lib/dossier';
 import { useState } from 'react';
 import { ApiError } from '../../api/apiClient';
 import {
   fetchAutosurveillanceExportFile,
   fetchAutosurveillanceExportStatus,
+  fetchAutosurveillanceExports,
   requestAutosurveillanceExport,
 } from '../../api/autosurveillanceExport';
 import { triggerFileDownload } from '../../helper/fileDownload';
 
 const POLL_INTERVAL_MS = 5_000;
 
-export function useAutosurveillanceExport(accountKey: string) {
+export function useAutosurveillanceExports(accountKey: string, page: number, pageSize: number, isActive: boolean) {
+  return useQuery({
+    queryKey: ['autosurveillance-exports', accountKey, page, pageSize],
+    queryFn: () => fetchAutosurveillanceExports({ page, pageSize }),
+    enabled: isActive,
+    placeholderData: keepPreviousData,
+    networkMode: 'always',
+    retry: false,
+    gcTime: 0,
+    refetchInterval: ({ state }) =>
+      state.status === 'success' && state.data?.data.some(({ status }) => status === 'pending')
+        ? POLL_INTERVAL_MS
+        : false,
+  });
+}
+
+export function useAutosurveillanceExportDownload() {
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { blob, filename } = await fetchAutosurveillanceExportFile(id);
+      triggerFileDownload(blob, filename ?? `autosurveillance-${id}.xml`);
+    },
+    networkMode: 'always',
+  });
+}
+
+export function useAutosurveillanceExport(accountKey: string, isActive: boolean) {
   const storageKey = `autosurveillance-export:${accountKey}`;
   const [exportId, setExportId] = useState(() => {
     try {
@@ -46,7 +73,7 @@ export function useAutosurveillanceExport(accountKey: string) {
   const status = useQuery({
     queryKey: ['autosurveillance-export', accountKey, exportId],
     queryFn: () => fetchAutosurveillanceExportStatus(exportId!),
-    enabled: exportId !== null,
+    enabled: isActive && exportId !== null,
     networkMode: 'always',
     retry: false,
     gcTime: 0,
@@ -57,13 +84,7 @@ export function useAutosurveillanceExport(accountKey: string) {
     refetchInterval: ({ state }) => (state.status === 'success' && state.data === 'pending' ? POLL_INTERVAL_MS : false),
   });
 
-  const download = useMutation({
-    mutationFn: async (id: string) => {
-      const { blob, filename } = await fetchAutosurveillanceExportFile(id);
-      triggerFileDownload(blob, filename ?? `autosurveillance-${id}.xml`);
-    },
-    networkMode: 'always',
-  });
+  const download = useAutosurveillanceExportDownload();
 
   const startNewRequest = () => {
     saveExportId(null);
@@ -74,7 +95,7 @@ export function useAutosurveillanceExport(accountKey: string) {
   return { exportId, submit, status, download, startNewRequest };
 }
 
-export function exportErrorMessage(error: unknown, action: 'submit' | 'status' | 'download') {
+export function exportErrorMessage(error: unknown, action: 'submit' | 'status' | 'download' | 'list') {
   if (error instanceof ApiError) {
     switch (error.status) {
       case 400:
@@ -82,6 +103,9 @@ export function exportErrorMessage(error: unknown, action: 'submit' | 'status' |
       case 401:
         return 'Votre session a expiré. Reconnectez-vous pour continuer.';
       case 403:
+        if (action === 'list') {
+          return 'Votre compte ne permet pas de consulter les demandes d’export.';
+        }
         return 'Votre compte ne permet pas cet export. Vérifiez vos droits sur les ouvrages et le type de flux.';
       case 404:
         return 'Cette demande n’est plus disponible. Elle a pu expirer ou ne plus être accessible à votre compte.';
@@ -107,5 +131,7 @@ export function exportErrorMessage(error: unknown, action: 'submit' | 'status' |
       return 'L’état de la demande n’a pas pu être vérifié. Réessayez.';
     case 'download':
       return 'Le fichier n’a pas pu être téléchargé. Réessayez.';
+    case 'list':
+      return 'Les demandes d’export n’ont pas pu être chargées. Réessayez.';
   }
 }

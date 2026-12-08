@@ -1,12 +1,14 @@
-import { INestApplication, Module, UnauthorizedException } from '@nestjs/common';
+import { Global, INestApplication, Module, UnauthorizedException } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { Test } from '@nestjs/testing';
+import { Test, TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { createMock } from '@golevelup/ts-jest';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
 import { once } from 'node:events';
 import { DataSource } from 'typeorm';
+import { PgBoss } from 'pg-boss';
+import { ClsModule } from 'nestjs-cls';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import type { App } from 'supertest/types';
@@ -14,12 +16,22 @@ import { Authentication, type AuthenticatedUser } from '@authentication/authenti
 import { AuthenticationMiddleware } from '@authentication/authentication.middleware';
 import { AutosurveillanceExportModule } from '@dossier/autosurveillanceExport/autosurveillanceExport.module';
 import { AutosurveillanceExportEntity } from '@dossier/autosurveillanceExport/autosurveillanceExport.entity';
+import type { ExportJobData } from '@dossier/autosurveillanceExport/autosurveillanceExport.gateway';
+import { AutosurveillanceExportPersistenceModule } from '@dossier/autosurveillanceExport/autosurveillanceExportPersistence.module';
+import { verseauExportFactory } from '@dossier/autosurveillanceExport/verseauExport.factory';
+import { DatabaseModule } from '@database/database.module';
 import { CreateAutosurveillanceExport1796688000000 } from '@infra/migrations/1796688000000-CreateAutosurveillanceExport';
+import { ProcessAutosurveillanceExportsInWorker1796774400000 } from '@infra/migrations/1796774400000-ProcessAutosurveillanceExportsInWorker';
+import { PGBOSS, QueueGateway, QueueName, resolveQueueName, type Queue } from '@queue/queue';
+import { QueueModule } from '@queue/queue.module';
+import { S3 } from '@s3/s3';
+import { AutosurveillanceExportProcessorService } from '@worker/autosurveillanceExport/autosurveillanceExportProcessor.service';
 import {
   buildRoutePath,
   submitAutosurveillanceExport,
   getAutosurveillanceExportStatus,
   downloadAutosurveillanceExport,
+  listAutosurveillanceExports,
   type RouteBody,
 } from '@lib/dossier';
 import { MasaModule } from '@masa/masa.module';
@@ -28,12 +40,36 @@ import { SharedModule } from '@shared/shared.module';
 import { ROLE, type UserModel } from '@user/user.model';
 import { UserGateway } from '@user/user.gateway';
 import { UserModule } from '@user/user.module';
-import { ConfigServiceTestMock } from '../mock/shared-mocks';
+import { ConfigServiceTestMock, S3TestMock } from '../mock/shared-mocks';
 import { getPostgresConnectionUri, startPostgresContainer } from '../testcontainer.config';
 
 const masa = createMock<MasaProvider>();
 const auth = createMock<Authentication>();
 const findUserBySub = jest.fn<Promise<UserModel | null>, [string]>();
+const s3 = new S3TestMock();
+const queuePrefix = 'xml_test';
+
+@Module({
+  imports: [
+    TypeOrmModule.forRootAsync({
+      useFactory: () => ({
+        type: 'postgres',
+        url: getPostgresConnectionUri(),
+        entities: [AutosurveillanceExportEntity],
+        migrations: [CreateAutosurveillanceExport1796688000000, ProcessAutosurveillanceExportsInWorker1796774400000],
+      }),
+    }),
+  ],
+})
+class ExportTestDatabaseModule {}
+
+@Global()
+@Module({
+  imports: [QueueModule, ClsModule.forRoot({ global: true }), SharedModule],
+  providers: [{ provide: S3, useValue: s3 }],
+  exports: [QueueModule, S3],
+})
+class ExportTestInfraModule {}
 
 @Module({ providers: [{ provide: MasaProvider, useValue: masa }], exports: [MasaProvider] })
 class MasaTestModule {}
@@ -82,8 +118,18 @@ interface UpstreamCall {
   body?: unknown;
 }
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((finish) => {
+    resolve = finish;
+  });
+  return { promise, resolve };
+}
+
 describe('Autosurveillance export HTTP lifecycle', () => {
   let app: INestApplication<App>;
+  let worker: TestingModule;
+  let boss: PgBoss;
   let config: ConfigServiceTestMock;
   let database: DataSource;
   let upstreamBaseUrl: string;
@@ -93,6 +139,7 @@ describe('Autosurveillance export HTTP lifecycle', () => {
   let disposition: string;
   const calls: UpstreamCall[] = [];
   const submissionReplies: number[] = [];
+  const legacyRequests = [false, true].map((submitted) => ({ submitted, id: randomUUID(), ...form() }));
   const fakeUpstream = createServer((req, res) => {
     let bodyText = '';
     req.setEncoding('utf8');
@@ -130,20 +177,15 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
-        SharedModule,
-        TypeOrmModule.forRoot({
-          type: 'postgres',
-          url: getPostgresConnectionUri(),
-          entities: [AutosurveillanceExportEntity],
-          migrations: [CreateAutosurveillanceExport1796688000000],
-          migrationsRun: true,
-        }),
+        ExportTestInfraModule,
         AutosurveillanceExportModule,
       ],
       providers: [AuthenticationMiddleware, { provide: Authentication, useValue: auth }],
     })
       .overrideProvider(ConfigService)
       .useValue(testConfig)
+      .overrideModule(DatabaseModule)
+      .useModule(ExportTestDatabaseModule)
       .overrideModule(MasaModule)
       .useModule(MasaTestModule)
       .overrideModule(UserModule)
@@ -158,8 +200,79 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     return application;
   }
 
+  async function createWorker(testConfig: ConfigServiceTestMock): Promise<TestingModule> {
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
+        ExportTestInfraModule,
+        AutosurveillanceExportPersistenceModule,
+      ],
+      providers: [AutosurveillanceExportProcessorService, verseauExportFactory],
+    })
+      .overrideProvider(ConfigService)
+      .useValue(testConfig)
+      .overrideModule(DatabaseModule)
+      .useModule(ExportTestDatabaseModule)
+      .compile();
+    return moduleRef.init();
+  }
+
+  function makeConfig(values: Record<string, string>) {
+    return new ConfigServiceTestMock({
+      DATABASE_URL: getPostgresConnectionUri(),
+      QUEUE_PREFIX: queuePrefix,
+      ...values,
+    });
+  }
+
+  type ProcessorQueue = Parameters<AutosurveillanceExportProcessorService['process']>[0];
+
+  async function runJob(name: ProcessorQueue, context = worker) {
+    const queueName = resolveQueueName(name, queuePrefix);
+    const queue = context.get<PgBoss>(PGBOSS);
+    const [job] = await queue.fetch<ExportJobData>(queueName, { includeMetadata: true, ignoreStartAfter: true });
+    if (!job) {
+      throw new Error(`Missing job in ${queueName}`);
+    }
+    try {
+      await context.get(AutosurveillanceExportProcessorService).process(name, job);
+    } catch (error) {
+      await queue.fail(queueName, [job.id], { message: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+    await queue.complete(queueName, [job.id]);
+    return job;
+  }
+
   beforeAll(async () => {
     await startPostgresContainer();
+    const legacyDatabase = await new DataSource({
+      type: 'postgres',
+      url: getPostgresConnectionUri(),
+      migrations: [CreateAutosurveillanceExport1796688000000],
+    }).initialize();
+    try {
+      await legacyDatabase.runMigrations();
+      await legacyDatabase
+        .createQueryBuilder()
+        .insert()
+        .into('autosurveillance_export')
+        .values(
+          legacyRequests.map(({ id, submitted, requestId, ...legacyForm }) => ({
+            id,
+            cerbere_id: localUser.cerbereId,
+            itv_cdn: ownerAgent.intervenantId,
+            principal_id: ownerAgent.principalIdentifiant,
+            request_id: requestId,
+            form: { ...legacyForm, agCdn: ownerAgent.agCdn },
+            expires_at: new Date(Date.now() + 60 * 60 * 1_000),
+            submitted,
+          })),
+        )
+        .execute();
+    } finally {
+      await legacyDatabase.destroy();
+    }
     fakeUpstream.listen(0, '127.0.0.1');
     await once(fakeUpstream, 'listening');
     const address = fakeUpstream.address();
@@ -168,15 +281,20 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     }
 
     upstreamBaseUrl = `http://127.0.0.1:${address.port}/verseau-api/`;
-    config = new ConfigServiceTestMock({
+    config = makeConfig({
       VERSEAU_EXPORT_BASE_URL: upstreamBaseUrl,
       VERSEAU_EXPORT_TOKEN: testToken,
     });
     app = await createApp(config);
     database = app.get(DataSource);
+    await database.runMigrations();
+    worker = await createWorker(config);
+    boss = app.get<PgBoss>(PGBOSS);
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await boss.deleteAllJobs();
+    s3.reset();
     calls.length = 0;
     submissionReplies.length = 0;
     upstreamStatus = 'En cours de traitement';
@@ -217,6 +335,7 @@ describe('Autosurveillance export HTTP lifecycle', () => {
   });
 
   afterAll(async () => {
+    await worker?.close();
     await app?.close();
     if (fakeUpstream.listening) {
       fakeUpstream.close();
@@ -243,10 +362,93 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     return submitAutosurveillanceExport.response.parse(response.body).exportId;
   }
 
-  it('submits the provisional JSON with only server credentials, polls, then downloads the authorized file', async () => {
+  it('paginates only the current owner’s unexpired and accessible exports without calling Verseau 1', async () => {
+    const jobs = database.getRepository(AutosurveillanceExportEntity);
+    const { requestId, ...criteria } = form();
+    const otherOwner = { cerbereId: 'different-subject', itvCdn: 42, principalId: 91 };
+    const now = Date.now();
+    const ready = {
+      id: randomUUID(),
+      requestId,
+      ...otherOwner,
+      expiresAt: new Date(now + 120_000),
+      status: 'ready',
+      form: { ...criteria, libelle: 'Export prêt', agCdn: 95 },
+      file: { objectKey: 'exports/example.xml', filename: 'example.xml', type: 'application/xml' },
+    } satisfies Partial<AutosurveillanceExportEntity>;
+    const pending = {
+      ...ready,
+      id: randomUUID(),
+      requestId: randomUUID(),
+      expiresAt: new Date(now + 60_000),
+      status: 'pending',
+      form: { ...criteria, libelle: 'Export en cours', agCdn: 95 },
+      file: null,
+    } satisfies Partial<AutosurveillanceExportEntity>;
+    const hidden = [
+      { expiresAt: new Date(now - 1) },
+      { cerbereId: localUser.cerbereId },
+      { form: { ...ready.form, agCdn: 83 } },
+      { form: { ...ready.form, typeFlux: 'qualifie' as const } },
+      { form: { ...ready.form, ouvrages: [{ typeOuvrage: 'steu' as const, codeSandre: 'SCL1' }] } },
+    ].map((fields) => ({ ...ready, id: randomUUID(), requestId: randomUUID(), ...fields }));
+    const rows = [ready, pending, ...hidden];
+    await jobs.insert(rows);
+
+    const list = (page: number, session = 'access_token=other-session') =>
+      request(app.getHttpServer())
+        .get(`/api${listAutosurveillanceExports.path}`)
+        .query({ page, pageSize: 1 })
+        .set('Cookie', session);
+    try {
+      await list(1, '').expect(401);
+      await list(0).expect(400);
+      await list(1)
+        .expect(200, {
+          data: [
+            {
+              exportId: ready.id,
+              libelle: ready.form.libelle,
+              dateDebutPeriode: criteria.dateDebutPeriode,
+              dateFinPeriode: criteria.dateFinPeriode,
+              status: 'ready',
+              expiresAt: ready.expiresAt.toISOString(),
+            },
+          ],
+          total: 2,
+          page: 1,
+          pageSize: 1,
+        })
+        .expect('Cache-Control', 'private, no-store');
+      const secondPage = await list(2).expect(200);
+      expect(listAutosurveillanceExports.response.parse(secondPage.body)).toMatchObject({
+        data: [{ exportId: pending.id, status: 'pending' }],
+        total: 2,
+        page: 2,
+      });
+      await list(3).expect(200, { data: [], total: 2, page: 3, pageSize: 1 });
+      masa.findVSteuSclItvByItvRfa.mockResolvedValueOnce({
+        ouvrageDepollutionCodes: ['STEU1'],
+        systemeCollecteCodes: [],
+      });
+      await list(1).expect(200, { data: [], total: 0, page: 1, pageSize: 1 });
+      expect(calls).toHaveLength(0);
+    } finally {
+      await jobs.delete(rows.map(({ id }) => id));
+    }
+  });
+
+  it('serves local state while the worker starts, polls, and stores the file', async () => {
     const body = form();
     const exportId = await submitExport(body);
     expect(exportId).not.toBe(body.requestId);
+    expect(await submitExport(body)).toBe(exportId);
+    await submit({ ...body, libelle: 'Différent' }).expect(409);
+    await getStatus(exportId).expect(200, { exportId, status: 'pending' }).expect('Cache-Control', 'private, no-store');
+    await getFile(exportId).expect(409).expect('Cache-Control', 'private, no-store');
+    expect(calls).toHaveLength(0);
+
+    const startJob = await runJob(QueueName.start_export_xml);
     expect(calls[0]).toMatchObject({
       url: upstreamPath,
       headers: { authorization: `Bearer ${testToken}`, 'content-type': 'application/json' },
@@ -265,14 +467,33 @@ describe('Autosurveillance export HTTP lifecycle', () => {
         RSDE: 'false',
       },
     });
-    expect(await submitExport(body)).toBe(exportId);
+    await worker.get(AutosurveillanceExportProcessorService).process(QueueName.start_export_xml, startJob);
     expect(calls).toHaveLength(1);
-    await submit({ ...body, libelle: 'Différent' }).expect(409);
-    await getStatus(exportId).expect(200, { exportId, status: 'pending' }).expect('Cache-Control', 'private, no-store');
-    await getFile(exportId).expect(409).expect('Cache-Control', 'private, no-store');
-    expect(calls.map(({ url }) => url)).not.toContain(`${upstreamPath}/${exportId}/file`);
+    const firstPoll = await runJob(QueueName.poll_export_xml);
+    expect(firstPoll.startAfter.getTime()).toBeGreaterThan(firstPoll.createdOn.getTime());
+    await getStatus(exportId).expect(200, { exportId, status: 'pending' });
+    expect(calls.map(({ url }) => url)).toEqual([upstreamPath, `${upstreamPath}/${exportId}/status`]);
 
     upstreamStatus = 'Terminé';
+    const uploadStarted = deferred();
+    const uploadGate = deferred();
+    const store = s3.uploadStream.bind(s3) as S3TestMock['uploadStream'];
+    const upload = jest.spyOn(s3, 'uploadStream').mockImplementationOnce(async (...args) => {
+      uploadStarted.resolve();
+      await uploadGate.promise;
+      return store(...args);
+    });
+    const poll = runJob(QueueName.poll_export_xml);
+    try {
+      await Promise.race([uploadStarted.promise, poll]);
+      await getStatus(exportId).expect(200, { exportId, status: 'pending' });
+      await getFile(exportId).expect(409);
+    } finally {
+      uploadGate.resolve();
+      await poll;
+      upload.mockRestore();
+    }
+    const upstreamCallCount = calls.length;
     await getStatus(exportId).expect(200, { exportId, status: 'ready' });
     await getFile(exportId)
       .expect(200, '<Autosurveillance/>')
@@ -280,23 +501,31 @@ describe('Autosurveillance export HTTP lifecycle', () => {
       .expect('Content-Disposition', /filename\*=UTF-8''export-%C3%A9\.xml/)
       .expect('Access-Control-Expose-Headers', 'Content-Disposition')
       .expect('Cache-Control', 'private, no-store');
+    expect(calls).toHaveLength(upstreamCallCount);
     for (const call of calls) {
       expect(call.headers.authorization).toBe(`Bearer ${testToken}`);
       expect(call.headers.cookie).toBeUndefined();
     }
+    const jobs = database.getRepository(AutosurveillanceExportEntity);
+    const stored = await jobs.findOneByOrFail({ id: exportId });
+    expect(s3.hasFile(stored.file!.objectKey)).toBe(true);
+    await jobs.update(exportId, { expiresAt: new Date(0) });
+    await getFile(exportId).expect(404);
+    await runJob(QueueName.cleanup_export_xml);
+    expect(s3.hasFile(stored.file!.objectKey)).toBe(false);
+    expect(await jobs.findOneBy({ id: exportId })).toBeNull();
   });
 
   it('downloads a marked XML fixture in mock mode without a base URL, a token or an upstream call', async () => {
-    const mockApp = await createApp(
-      new ConfigServiceTestMock({
-        VERSEAU_API_MOCK: 'true',
-        VERSEAU_EXPORT_TOKEN: '',
-      }),
-    );
+    const mockConfig = makeConfig({ VERSEAU_API_MOCK: 'true' });
+    const mockApp = await createApp(mockConfig);
+    const mockWorker = await createWorker(mockConfig);
     try {
       const body = form();
       const exportId = await submitExport(body, mockApp);
       expect(await submitExport(body, mockApp)).toBe(exportId);
+      await runJob(QueueName.start_export_xml, mockWorker);
+      await runJob(QueueName.poll_export_xml, mockWorker);
       await getStatus(exportId, cookie, mockApp).expect(200, { exportId, status: 'ready' });
       await getFile(exportId, 'access_token=other-session', mockApp).expect(404);
       await getFile(exportId, cookie, mockApp)
@@ -306,6 +535,7 @@ describe('Autosurveillance export HTTP lifecycle', () => {
         .expect('Cache-Control', 'private, no-store');
       expect(calls).toHaveLength(0);
     } finally {
+      await mockWorker.close();
       await mockApp.close();
     }
   });
@@ -313,8 +543,11 @@ describe('Autosurveillance export HTTP lifecycle', () => {
   it('retries the same server-generated UUID and treats upstream 202 as already submitted', async () => {
     submissionReplies.push(500, 202);
     const body = form();
-    await submit(body).expect(502);
     const exportId = await submitExport(body);
+    await expect(runJob(QueueName.start_export_xml)).rejects.toMatchObject({ status: 502 });
+    await getStatus(exportId).expect(200, { exportId, status: 'pending' });
+    expect(await submitExport(body)).toBe(exportId);
+    await runJob(QueueName.start_export_xml);
     expect(calls.map((call) => call.body)).toEqual([
       expect.objectContaining({ exportId, agCdn: '83' }),
       expect.objectContaining({ exportId, agCdn: '83' }),
@@ -325,10 +558,31 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     const body = form();
     const [first, second] = await Promise.all([submitExport(body), submitExport(body)]);
     expect(first).toBe(second);
-    expect(calls.length).toBeGreaterThan(0);
-    for (const call of calls) {
-      expect(call.body).toEqual(expect.objectContaining({ exportId: first }));
+    expect(calls).toHaveLength(0);
+    await runJob(QueueName.start_export_xml);
+    await expect(runJob(QueueName.start_export_xml)).rejects.toThrow('Missing job');
+    expect(calls.map(({ body }) => body)).toEqual([expect.objectContaining({ exportId: first })]);
+  });
+
+  it('rolls back the reservation and the start job if publication fails', async () => {
+    const queue = app.get<Queue>(QueueGateway);
+    const send = queue.send.bind(queue) as Queue['send'];
+    const sendSpy = jest
+      .spyOn(queue, 'send')
+      .mockImplementationOnce((name, data, options) => send(name, data, options))
+      .mockRejectedValueOnce(new Error('Queue unavailable'));
+    const body = form();
+    try {
+      await submit(body).expect(500);
+      await expect(runJob(QueueName.start_export_xml)).rejects.toThrow('Missing job');
+      expect(
+        await database.getRepository(AutosurveillanceExportEntity).findOneBy({ requestId: body.requestId }),
+      ).toBeNull();
+    } finally {
+      sendSpy.mockRestore();
     }
+    await submitExport(body);
+    await runJob(QueueName.start_export_xml);
   });
 
   it('enforces the current type-specific ouvrage scope and owner on submit, status and file', async () => {
@@ -355,7 +609,7 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     await getFile(exportId).expect(404);
     await database.getRepository(AutosurveillanceExportEntity).update(exportId, { expiresAt: new Date(0) });
     await getStatus(exportId).expect(404);
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(0);
   });
 
   it('allows qualified data in scope and rechecks the expert role when downloading', async () => {
@@ -363,6 +617,7 @@ describe('Autosurveillance export HTTP lifecycle', () => {
       { principalIdentifiant: 81, roleOrionId: ROLE.EXPERT_BASSIN_VERSEAU },
     ]);
     const exportId = await submitExport({ ...form(), typeFlux: 'qualifie', rsde: true });
+    await runJob(QueueName.start_export_xml);
     expect(calls[0]?.body).toMatchObject({ typeFlux: 'QUALIFIE', RSDE: 'true' });
     await getFile(exportId).expect(403);
     expect(calls).toHaveLength(1);
@@ -374,6 +629,8 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     const otherExport = await submit(body, 'access_token=other-session').expect(202);
     const { exportId: otherExportId } = submitAutosurveillanceExport.response.parse(otherExport.body);
     expect(otherExportId).not.toBe(ownerExportId);
+    await runJob(QueueName.start_export_xml);
+    await runJob(QueueName.start_export_xml);
     expect(calls.map(({ body }) => body)).toEqual([
       expect.objectContaining({ exportId: ownerExportId, agCdn: '83' }),
       expect.objectContaining({ exportId: otherExportId, agCdn: '95' }),
@@ -400,34 +657,24 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('does not resubmit a reservation after an AG reassignment or if the original AG was not recorded', async () => {
+  it('does not let a retry change the reserved AG', async () => {
     const body = form();
-    submissionReplies.push(500);
-    await submit(body).expect(502);
+    const exportId = await submitExport(body);
     masa.findAgentByOrionLogin.mockResolvedValueOnce({ ...ownerAgent, agCdn: 95 });
     await submit(body).expect(409);
+    await runJob(QueueName.start_export_xml);
+    expect(calls.map(({ body }) => body)).toEqual([expect.objectContaining({ exportId, agCdn: '83' })]);
+  });
 
-    const { requestId, ...legacyForm } = form();
-    const legacyId = randomUUID();
-    const jobs = database.getRepository(AutosurveillanceExportEntity);
-    await jobs.insert({
-      id: legacyId,
-      cerbereId: localUser.cerbereId,
-      itvCdn: ownerAgent.intervenantId,
-      principalId: ownerAgent.principalIdentifiant,
-      requestId,
-      form: legacyForm,
-      expiresAt: new Date(Date.now() + 60_000),
-      submitted: false,
-    });
-    await submit({ requestId, ...legacyForm }).expect(409);
-    expect(calls).toHaveLength(1);
-
-    await jobs.update(legacyId, { submitted: true });
-    expect(await submitExport({ requestId, ...legacyForm })).toBe(legacyId);
-    expect(calls).toHaveLength(1);
-    await getStatus(legacyId, 'access_token=other-session').expect(404);
-    await getStatus(legacyId).expect(200, { exportId: legacyId, status: 'pending' });
+  it('exposes legacy reservations as failed without resubmitting them, regardless of submit state', async () => {
+    for (const { id, submitted: _submitted, ...body } of legacyRequests) {
+      await getStatus(id, 'access_token=other-session').expect(404);
+      await getStatus(id).expect(200, { exportId: id, status: 'failed' });
+      await getFile(id).expect(409);
+      expect(await submitExport(body)).toBe(id);
+    }
+    await expect(runJob(QueueName.start_export_xml)).rejects.toThrow('Missing job');
+    expect(calls).toHaveLength(0);
   });
 
   it.each([null, '  '])('reports 503 without an upstream call when the base URL is %j', async (baseUrl) => {
@@ -448,41 +695,54 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     }
   });
 
-  it.each([null, '', '  '])('reports 503 without an upstream call when the token is %j', async (token) => {
-    config.set('VERSEAU_EXPORT_TOKEN', token);
+  it('persists rejected criteria and an upstream failed status', async () => {
+    submissionReplies.push(422);
+    const rejectedId = await submitExport();
+    await runJob(QueueName.start_export_xml);
+    await getStatus(rejectedId).expect(200, { exportId: rejectedId, status: 'failed' });
+
+    const exportId = await submitExport();
+    await runJob(QueueName.start_export_xml);
+    upstreamStatus = 'Erreur';
+    await runJob(QueueName.poll_export_xml);
+    await getStatus(exportId).expect(200, { exportId, status: 'failed' });
+    await expect(runJob(QueueName.poll_export_xml)).rejects.toThrow('Missing job');
+    expect(calls.map(({ url }) => url)).not.toContain(`${upstreamPath}/${exportId}/file`);
+  });
+
+  it('finalizes exhausted storage retries without exposing a file', async () => {
+    const exportId = await submitExport();
+    await runJob(QueueName.start_export_xml);
+    upstreamStatus = 'READY';
+    const upload = jest.spyOn(s3, 'uploadStream').mockRejectedValue(new Error('S3 temporarily unavailable'));
     try {
-      await submit(form())
-        .expect(503)
-        .expect(({ body }) => {
-          expect(body).toMatchObject({
-            message: 'Le téléchargement des données d’autosurveillance n’est pas configuré.',
-          });
-        });
-      expect(calls).toHaveLength(0);
-      expect(findUserBySub).not.toHaveBeenCalled();
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await expect(runJob(QueueName.poll_export_xml)).rejects.toThrow('S3 temporarily unavailable');
+      }
+      await getStatus(exportId).expect(200, { exportId, status: 'pending' });
+      await runJob(QueueName.finalize_export_xml_failure);
+      await getStatus(exportId).expect(200, { exportId, status: 'failed' });
+      await getFile(exportId).expect(409);
     } finally {
-      config.set('VERSEAU_EXPORT_TOKEN', testToken);
+      upload.mockRestore();
     }
   });
 
-  it('fails closed on upstream errors, unknown or mismatched status, and non-file media', async () => {
-    submissionReplies.push(401, 422);
-    await submit(form()).expect(503);
-    await submit(form()).expect(422);
+  it('retries unknown or mismatched status and non-file media, and sanitizes the stored filename', async () => {
     await submit({ ...form(), dateFinPeriode: '2025-01-01' }).expect(400);
     const exportId = await submitExport();
-    upstreamStatus = 'Erreur';
-    await getStatus(exportId).expect(200, { exportId, status: 'failed' });
+    await runJob(QueueName.start_export_xml);
     upstreamStatus = 'Unexpected state';
-    await getStatus(exportId).expect(502);
+    await expect(runJob(QueueName.poll_export_xml)).rejects.toMatchObject({ status: 502 });
     upstreamStatus = 'READY';
     statusId = randomUUID();
-    await getFile(exportId).expect(502);
+    await expect(runJob(QueueName.poll_export_xml)).rejects.toMatchObject({ status: 502 });
     statusId = undefined;
     fileType = 'text/html';
-    await getFile(exportId).expect(502);
+    await expect(runJob(QueueName.poll_export_xml)).rejects.toMatchObject({ status: 502 });
     fileType = 'application/xml';
     disposition = 'attachment; filename="command.exe"';
+    await runJob(QueueName.poll_export_xml);
     await getFile(exportId)
       .expect(200)
       .expect('Content-Disposition', new RegExp(`^attachment; filename="?autosurveillance-${exportId}\\.xml"?$`));

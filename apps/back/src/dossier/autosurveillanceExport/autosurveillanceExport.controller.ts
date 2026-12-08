@@ -1,13 +1,15 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { pipeline } from 'node:stream/promises';
 import type { Response } from 'express';
 import {
   downloadAutosurveillanceExport,
   getAutosurveillanceExportStatus,
+  listAutosurveillanceExports,
   submitAutosurveillanceExport,
   type RouteBody,
   type RouteParams,
+  type RouteQuery,
   type RouteResponse,
 } from '@lib/dossier';
 import { MeGuard } from '@authentication/me.guard';
@@ -25,6 +27,16 @@ export class AutosurveillanceExportController {
     private readonly logger: LoggerService,
   ) {
     this.logger.setContext(AutosurveillanceExportController.name);
+  }
+
+  @Get()
+  @Throttle({ default: { ttl: 60_000, limit: 60 } })
+  list(
+    @Req() req: CustomRequest,
+    @Query(new ZodValidationPipe(listAutosurveillanceExports.query))
+    query: RouteQuery<typeof listAutosurveillanceExports>,
+  ): Promise<RouteResponse<typeof listAutosurveillanceExports>> {
+    return this.exports.list(req, query);
   }
 
   @Post()

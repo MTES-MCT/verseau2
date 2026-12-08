@@ -4,6 +4,7 @@ export interface JobLogContext {
   queueName: string;
   jobId: string;
   depotId?: string;
+  exportId?: string;
   template?: number;
   retryCount?: number;
   retryLimit?: number;

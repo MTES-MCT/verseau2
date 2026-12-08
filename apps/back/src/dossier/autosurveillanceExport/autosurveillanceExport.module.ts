@@ -1,23 +1,15 @@
 import { type MiddlewareConsumer, Module, type NestModule } from '@nestjs/common';
-import { TypeOrmModule } from '@nestjs/typeorm';
 import type { NextFunction, Request, Response } from 'express';
 import { MasaModule } from '@masa/masa.module';
 import { UserModule } from '@user/user.module';
 import { AutosurveillanceExportController } from './autosurveillanceExport.controller';
-import { AutosurveillanceExportEntity } from './autosurveillanceExport.entity';
-import { AutosurveillanceExportGateway } from './autosurveillanceExport.gateway';
-import { AutosurveillanceExportRepository } from './autosurveillanceExport.repository';
 import { AutosurveillanceExportService } from './autosurveillanceExport.service';
-import { verseauExportFactory } from './verseauExport.factory';
+import { AutosurveillanceExportPersistenceModule } from './autosurveillanceExportPersistence.module';
 
 @Module({
-  imports: [MasaModule, UserModule, TypeOrmModule.forFeature([AutosurveillanceExportEntity])],
+  imports: [MasaModule, UserModule, AutosurveillanceExportPersistenceModule],
   controllers: [AutosurveillanceExportController],
-  providers: [
-    { provide: AutosurveillanceExportGateway, useClass: AutosurveillanceExportRepository },
-    AutosurveillanceExportService,
-    verseauExportFactory,
-  ],
+  providers: [AutosurveillanceExportService],
 })
 export class AutosurveillanceExportModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {

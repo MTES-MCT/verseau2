@@ -12,6 +12,8 @@ import type { Agent } from '@masa/masa.dto';
 import type { MasaProvider } from '@masa/masa.provider';
 import { createMock, DeepMocked } from '@golevelup/ts-jest';
 import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
 // ============= Infrastructure Mocks =============
 
 /**
@@ -65,6 +67,14 @@ export class S3TestMock implements S3 {
     }
     await Promise.resolve();
     return file;
+  }
+
+  async uploadStream(key: string, stream: Readable, contentType: string): Promise<void> {
+    await this.upload(key, await buffer(stream), contentType);
+  }
+
+  async downloadStream(key: string): Promise<Readable> {
+    return Readable.from([await this.download(key)]);
   }
 
   /**

@@ -1,35 +1,74 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type {
   RouteBody,
+  RouteQuery,
   RouteResponse,
   getAutosurveillanceExportStatus,
+  listAutosurveillanceExports,
   submitAutosurveillanceExport,
 } from '@lib/dossier';
 import { MasaProvider } from '@masa/masa.provider';
+import { S3 } from '@s3/s3';
 import type { CustomRequest } from '@shared/constants/customRequest';
 import { UserGateway } from '@user/user.gateway';
 import { ROLE, VERSEAU_AUTHORIZED_ROLES } from '@user/user.model';
-import { AutosurveillanceExportGateway, type ExportForm, type ExportOwner } from './autosurveillanceExport.gateway';
-import { VerseauExportProvider } from './verseauExport.provider';
-
-const EXPORT_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
+import {
+  AutosurveillanceExportGateway,
+  EXPORT_TTL_MS,
+  type ExportForm,
+  type ExportOwner,
+} from './autosurveillanceExport.gateway';
+import { getVerseauExportBaseUrl, isVerseauExportMock } from './verseauExport.config';
 
 @Injectable()
 export class AutosurveillanceExportService {
   constructor(
     @Inject(AutosurveillanceExportGateway) private readonly jobs: AutosurveillanceExportGateway,
-    @Inject(VerseauExportProvider) private readonly upstream: VerseauExportProvider,
+    @Inject(S3) private readonly s3: S3,
+    private readonly config: ConfigService,
     private readonly masa: MasaProvider,
     @Inject(UserGateway) private readonly users: UserGateway,
   ) {}
+
+  async list(
+    req: CustomRequest,
+    { page, pageSize }: RouteQuery<typeof listAutosurveillanceExports>,
+  ): Promise<RouteResponse<typeof listAutosurveillanceExports>> {
+    const access = await this.currentAccess(req);
+    const [jobs, total] = await this.jobs.listOwned({
+      ...access,
+      steuCodes: req.authorizedSteuCdas ?? [],
+      sclCodes: req.authorizedSclCdas ?? [],
+      now: new Date(),
+      page,
+      pageSize,
+    });
+
+    return {
+      data: jobs.map(({ id, form, status, expiresAt }) => ({
+        exportId: id,
+        libelle: form.libelle,
+        dateDebutPeriode: form.dateDebutPeriode,
+        dateFinPeriode: form.dateFinPeriode,
+        status,
+        expiresAt: expiresAt.toISOString(),
+      })),
+      total,
+      page,
+      pageSize,
+    };
+  }
 
   async submit(
     req: CustomRequest,
     { requestId, ...form }: RouteBody<typeof submitAutosurveillanceExport>,
   ): Promise<RouteResponse<typeof submitAutosurveillanceExport>> {
-    this.upstream.requireConfiguration();
+    if (!isVerseauExportMock(this.config)) {
+      getVerseauExportBaseUrl(this.config);
+    }
     const { owner, agCdn, canExportQualified } = await this.currentAccess(req);
     this.checkFormAccess(req, form, canExportQualified);
 
@@ -41,7 +80,6 @@ export class AutosurveillanceExportService {
         requestId,
         form: { ...form, agCdn },
         expiresAt: new Date(now.getTime() + EXPORT_TTL_MS),
-        submitted: false,
       },
       now,
     );
@@ -49,15 +87,10 @@ export class AutosurveillanceExportService {
     if (!isDeepStrictEqual(reservedForm, form)) {
       throw new ConflictException('Cette demande d’export a déjà été utilisée avec des critères différents.');
     }
-    // Older unsubmitted jobs may already have reached Verseau with a different AG code.
-    if (reservedAgCdn !== agCdn && (!job.submitted || reservedAgCdn !== undefined)) {
+    if (reservedAgCdn !== agCdn) {
       throw new ConflictException(
         'Le rattachement de cette demande ne peut pas être confirmé. Créez une nouvelle demande.',
       );
-    }
-    if (!job.submitted) {
-      await this.upstream.submit(job.id, agCdn, reservedForm);
-      await this.jobs.markSubmitted(job.id);
     }
     return { exportId: job.id };
   }
@@ -65,24 +98,27 @@ export class AutosurveillanceExportService {
   async getStatus(
     req: CustomRequest,
     exportId: string,
-    signal?: AbortSignal,
   ): Promise<RouteResponse<typeof getAutosurveillanceExportStatus>> {
+    const job = await this.findAccessibleJob(req, exportId);
+    return { exportId: job.id, status: job.status };
+  }
+
+  async download(req: CustomRequest, exportId: string, signal: AbortSignal) {
+    const { status, file } = await this.findAccessibleJob(req, exportId);
+    if (status !== 'ready' || !file) {
+      throw new ConflictException('Le fichier d’export n’est pas disponible.');
+    }
+    return { stream: await this.s3.downloadStream(file.objectKey, signal), filename: file.filename, type: file.type };
+  }
+
+  private async findAccessibleJob(req: CustomRequest, exportId: string) {
     const { owner, agCdn, canExportQualified } = await this.currentAccess(req);
-    const job = await this.jobs.findSubmitted(exportId, owner, new Date());
+    const job = await this.jobs.findOwned(exportId, owner, new Date());
     if (!job || (job.form.agCdn !== undefined && job.form.agCdn !== agCdn)) {
       throw new NotFoundException('Demande d’export introuvable.');
     }
     this.checkFormAccess(req, job.form, canExportQualified);
-    const status = await this.upstream.getStatus(job.id, signal);
-    return { exportId: job.id, status };
-  }
-
-  async download(req: CustomRequest, exportId: string, signal: AbortSignal) {
-    const { status, exportId: id } = await this.getStatus(req, exportId, signal);
-    if (status !== 'ready') {
-      throw new ConflictException('Le fichier d’export n’est pas disponible.');
-    }
-    return this.upstream.download(id, signal);
+    return job;
   }
 
   private async currentAccess(req: CustomRequest): Promise<{

@@ -75,6 +75,8 @@ export const Breadcrumb = () => {
     currentPageLabel = 'Sélection du fichier';
   } else if (location.pathname === AppRoutes.DEPOT_UPLOAD_RECAP) {
     currentPageLabel = 'Récapitulatif';
+  } else if (location.pathname === AppRoutes.DEPOT_DOWNLOAD || location.pathname === AppRoutes.DEPOT_EXPORTS) {
+    currentPageLabel = 'Télécharger des données d’autosurveillance';
   } else if (location.pathname === AppRoutes.DASHBOARD) {
     currentPageLabel = 'Tableau de bord';
   } else if (location.pathname === AppRoutes.CONFORMITE_DASHBOARD) {

@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AutosurveillanceExportRequest } from '../api/autosurveillanceExport';
 import { AuthContext, type AuthContextValue } from '../contexts/authContextDefinition';
 import { triggerFileDownload } from '../helper/fileDownload';
+import { AppRoutes } from '../routes';
 import { DepotDownloadPage } from './DepotDownload';
 
 vi.mock('../helper/fileDownload', () => ({ triggerFileDownload: vi.fn() }));
@@ -33,11 +35,16 @@ const auth: AuthContextValue = {
   isLoading: false,
 };
 
-function renderPage(account = auth) {
+function renderPage(account = auth, initialPath: string = AppRoutes.DEPOT_DOWNLOAD) {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthContext.Provider value={account}>
-        <DepotDownloadPage />
+        <MemoryRouter initialEntries={[initialPath]}>
+          <Routes>
+            <Route path={AppRoutes.DEPOT_DOWNLOAD} element={<DepotDownloadPage />} />
+            <Route path={AppRoutes.DEPOT_EXPORTS} element={<DepotDownloadPage />} />
+          </Routes>
+        </MemoryRouter>
       </AuthContext.Provider>
     </QueryClientProvider>,
   );
@@ -64,6 +71,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   vi.mocked(triggerFileDownload).mockReset();
   vi.stubGlobal('fetch', fetchMock);
+  vi.stubEnv('DEV', false);
   sessionStorage.clear();
 });
 
@@ -71,11 +79,45 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe('Télécharger des données d’autosurveillance', () => {
+  it('switches between the form and export history without clearing the draft', async () => {
+    fetchMock.mockImplementation(async () => Response.json({ data: [], total: 0, page: 1, pageSize: 10 }));
+    renderPage();
+    const formTab = screen.getByRole('tab', { name: 'Demander un export' });
+    const exportsTab = screen.getByRole('tab', { name: 'Mes exports' });
+    expect(formTab).toHaveAttribute('aria-selected', 'true');
+    expect(fetchMock).not.toHaveBeenCalled();
+    fillPeriodAndLabel('Campagne 2025');
+
+    fireEvent.click(exportsTab);
+    expect(exportsTab).toHaveAttribute('aria-selected', 'true');
+    const exportsPanel = screen.getByRole('tabpanel', { name: 'Mes exports' });
+    expect(await within(exportsPanel).findByText('Aucune demande d’export en cours de validité.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Demander le fichier' })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(exportsTab, { key: 'ArrowLeft' });
+    expect(formTab).toHaveAttribute('aria-selected', 'true');
+    const formPanel = screen.getByRole('tabpanel', { name: 'Demander un export' });
+    expect(within(formPanel).getByLabelText(/Libellé de la demande/)).toHaveValue('Campagne 2025');
+    expect(callsFor(exportPath)).toHaveLength(1);
+  });
+
+  it('opens the export history tab directly from its URL', async () => {
+    fetchMock.mockImplementation(async () => Response.json({ data: [], total: 0, page: 1, pageSize: 10 }));
+    renderPage(auth, AppRoutes.DEPOT_EXPORTS);
+
+    expect(screen.getByRole('tab', { name: 'Mes exports' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByText('Aucune demande d’export en cours de validité.')).toBeVisible();
+  });
+
   it('explains invalid criteria and does not submit', () => {
     renderPage();
+    expect(screen.getByLabelText(/Libellé de la demande/)).toHaveValue('');
+    expect(screen.getByLabelText('Date de début')).toHaveValue('');
+    expect(screen.getByLabelText('Date de fin')).toHaveValue('');
     fillPeriodAndLabel('   ');
     fireEvent.change(screen.getByLabelText('Date de fin'), { target: { value: '2025-01-01' } });
     expect(screen.getByRole('radio', { name: 'Brut' })).toBeChecked();
@@ -90,6 +132,41 @@ describe('Télécharger des données d’autosurveillance', () => {
     expect(screen.getByText(/Sélectionnez entre 1 et 50 ouvrages/)).toBeVisible();
     expect(screen.getAllByText('Sélectionnez au moins un type de données.')).toHaveLength(2);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      steus: [{ ouvrageDepollutionCode: 'STEU1', ouvrageDepollutionNom: 'Station Alpha' }],
+      label: 'Station Alpha (STEU1) (STEU)',
+    },
+    { steus: [], label: 'Réseau Beta (SCL1) (SCL)' },
+  ])('prefills development requests with $label and lets users remove it', async ({ steus, label }) => {
+    vi.stubEnv('DEV', true);
+    fetchMock.mockImplementation(async (input) => {
+      const { pathname } = new URL(String(input), window.location.origin);
+      switch (pathname) {
+        case '/api/mesures/ouvrages':
+          return Response.json(steus);
+        case '/api/mesures/systemes-collecte':
+          return Response.json([{ systemeCollecteCode: 'SCL1', systemeCollecteNom: 'Réseau Beta' }]);
+        case '/api/depot/droits-de-depot':
+          return Response.json({ authorized: false });
+        default:
+          throw new Error(`Unexpected request: ${pathname}`);
+      }
+    });
+
+    renderPage();
+
+    const year = new Date().getFullYear() - 1;
+    expect(screen.getByLabelText(/Libellé de la demande/)).toHaveValue(`Export de test ${year}`);
+    expect(screen.getByLabelText('Date de début')).toHaveValue(`${year}-01-01`);
+    expect(screen.getByLabelText('Date de fin')).toHaveValue(`${year}-12-31`);
+    const remove = await screen.findByRole('button', { name: `Retirer ${label}` });
+    expect(callsFor(exportPath)).toHaveLength(0);
+
+    fireEvent.click(remove);
+    expect(screen.getByText('Ouvrages sélectionnés : 0 / 50')).toBeVisible();
   });
 
   it('uses the role check to disable a known unavailable qualified flux', async () => {
