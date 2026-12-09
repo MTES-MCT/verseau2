@@ -9,7 +9,7 @@ import {
 } from '@dossier/depot/depotAntivirus.gateway';
 import { DepotGateway } from '@dossier/depot/depot.gateway';
 import type { FichierDeDepot } from '@dossier/depot/file/file';
-import { AntivirusGateway, scanFailure } from '@infra/antivirus/antivirus.gateway';
+import { AntivirusGateway, scanFailure, type ScanLogMetadata } from '@infra/antivirus/antivirus.gateway';
 import { isAntivirusBypassed, resolveAntivirusTimeoutMs } from '@infra/antivirus/antivirus.config';
 import { S3 } from '@infra/s3/s3';
 import type { QueueJob } from '@queue/queue';
@@ -26,7 +26,7 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
   ) {}
 
   async process(
-    job: FichierDeDepot,
+    job: FichierDeDepot & { correlationId?: string },
     { retryCount = 0, retryLimit = 0 }: Pick<QueueJob, 'retryCount' | 'retryLimit'> = {},
   ) {
     let retryReason: string | undefined;
@@ -48,7 +48,10 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
         if (isAntivirusBypassed(this.config)) {
           result = { verdict: 'ignored' };
         } else if (analysis?.status !== AntivirusStatus.ERROR || analysis.retryable !== false) {
-          result = await this.scanFile(job.filePath);
+          result = await this.scanFile(job.filePath, {
+            fileName: depot.nomOriginalFichier,
+            correlationId: job.correlationId,
+          });
         }
       }
       retryReason = await this.evidence.finishScan(job, result, retryCount < retryLimit ? 'retry' : 'last');
@@ -69,7 +72,7 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
     }
   }
 
-  private async scanFile(filePath: string): Promise<AntivirusScanResponse> {
+  private async scanFile(filePath: string, logMetadata: ScanLogMetadata): Promise<AntivirusScanResponse> {
     const deadline = AbortSignal.timeout(
       resolveAntivirusTimeoutMs(this.config.get<string | number>('ANTIVIRUS_TIMEOUT_MS')),
     );
@@ -78,7 +81,7 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
       const download = await this.s3.downloadStream(filePath, deadline);
       source = download.stream;
       deadline.throwIfAborted();
-      const result = await this.antivirus.scanStream(source, download.size, deadline);
+      const result = await this.antivirus.scanStream(source, download.size, deadline, logMetadata);
       deadline.throwIfAborted();
       return result;
     } catch (error: unknown) {

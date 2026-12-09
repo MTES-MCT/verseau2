@@ -13,6 +13,7 @@ import { cleanAnalysis, cleanScan } from '../../../test/fixtures/antivirus';
 
 describe('AntivirusProcessorService', () => {
   const job = { depotId: 'dep_1', filePath: 'depots/dep_1/file.xml', utilisateur: { id: 'u1', nom: 'N', prenom: 'P' } };
+  const fileName = 'Bilan été.xml';
   const buffer = Buffer.from('<root/>');
   const retry = { retryCount: 0, retryLimit: 3 };
 
@@ -20,6 +21,7 @@ describe('AntivirusProcessorService', () => {
     const depot = {
       id: job.depotId,
       path: job.filePath,
+      nomOriginalFichier: fileName,
       status: DepotStatus.EN_COURS_DE_TRAITEMENT,
       step: DepotStep.PENDING,
     } as DepotModel;
@@ -41,6 +43,7 @@ describe('AntivirusProcessorService', () => {
 
   it('streams the frozen object under the same deadline and only finalizes after the scanner answers', async () => {
     const { service, scanner, evidence, s3, source } = setup();
+    const scanJob = { ...job, correlationId: '01abc2345' };
     const result = cleanScan(buffer);
     let started!: () => void;
     const scanning = new Promise<void>((resolve) => {
@@ -55,16 +58,19 @@ describe('AntivirusProcessorService', () => {
       return verdict;
     });
 
-    const processing = service.process(job, retry);
+    const processing = service.process(scanJob, retry);
     await scanning;
     const deadline = s3.downloadStream.mock.calls[0][1];
     expect(deadline).toBeInstanceOf(AbortSignal);
-    expect(scanner.scanStream).toHaveBeenCalledWith(source, buffer.length, deadline);
+    expect(scanner.scanStream).toHaveBeenCalledWith(source, buffer.length, deadline, {
+      fileName,
+      correlationId: scanJob.correlationId,
+    });
     expect(s3.download).not.toHaveBeenCalled();
     expect(evidence.finishScan).not.toHaveBeenCalled();
     release();
     await processing;
-    expect(evidence.finishScan).toHaveBeenCalledWith(job, result, 'retry');
+    expect(evidence.finishScan).toHaveBeenCalledWith(scanJob, result, 'retry');
     expect(source.destroyed).toBe(true);
   });
 

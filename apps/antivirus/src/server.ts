@@ -16,9 +16,28 @@ function json(response: ServerResponse, status: number, body: unknown): void {
   response.end(JSON.stringify(body));
 }
 
-// Only fixed operational dimensions are logged: no URLs, client IDs, headers,
-// body, filenames, hash, daemon messages or detection labels.
-export type Metric = { event: 'scan'; verdict: ScanResult['verdict']; errorCode?: string; durationMs: number };
+type ScanLogMetadata = { fileName?: string; correlationId?: string };
+export type Metric = ScanLogMetadata &
+  { event: 'scan'; verdict: ScanResult['verdict']; errorCode?: string; durationMs: number };
+
+function readScanLogMetadata(request: IncomingMessage): ScanLogMetadata {
+  const metadata: ScanLogMetadata = {};
+  const correlationId = request.headers['x-correlation-id'];
+  if (typeof correlationId === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(correlationId)) {
+    metadata.correlationId = correlationId;
+  }
+
+  const encodedName = request.headers['x-scan-filename'];
+  // 255 UTF-16 code units can occupy up to 765 UTF-8 bytes (1020 base64url characters).
+  if (typeof encodedName === 'string' && /^[a-zA-Z0-9_-]{1,1020}$/.test(encodedName)) {
+    const fileName = Buffer.from(encodedName, 'base64url').toString('utf8');
+    if (fileName.trim() && fileName.length <= 255 && !/[/\\\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(fileName) &&
+        Buffer.from(fileName, 'utf8').toString('base64url') === encodedName) {
+      metadata.fileName = fileName;
+    }
+  }
+  return metadata;
+}
 
 export function createScannerServer(config: Config, log: (metric: Metric) => void = () => {}) {
   let busy = false;
@@ -62,8 +81,9 @@ export function createScannerServer(config: Config, log: (metric: Metric) => voi
         request.headers['content-encoding'] !== undefined) {
       throw new ScanFailure('UNSUPPORTED_MEDIA_TYPE');
     }
+    const logMetadata = readScanLogMetadata(request);
     if (busy || performance.now() < cooldownUntil) {
-      log({ event: 'scan', verdict: 'error', errorCode: 'BUSY', durationMs: 0 });
+      log({ event: 'scan', verdict: 'error', errorCode: 'BUSY', durationMs: 0, ...logMetadata });
       throw new ScanFailure('BUSY');
     }
     busy = true;
@@ -108,7 +128,7 @@ export function createScannerServer(config: Config, log: (metric: Metric) => voi
       busy = false;
     }
     log({ event: 'scan', verdict: result.verdict, ...(result.errorCode ? { errorCode: result.errorCode } : {}),
-      durationMs: Math.round(performance.now() - started) });
+      durationMs: Math.round(performance.now() - started), ...logMetadata });
     json(response, status, result);
   };
   const respond = (request: IncomingMessage, response: ServerResponse) => {

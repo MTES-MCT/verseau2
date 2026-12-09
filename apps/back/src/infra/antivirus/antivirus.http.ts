@@ -8,7 +8,7 @@ import {
   MAX_DEPOT_FILE_SIZE_BYTES,
   type AntivirusScanResponse,
 } from '@lib/dossier';
-import { scanFailure, type AntivirusGateway } from './antivirus.gateway';
+import { scanFailure, type AntivirusGateway, type ScanLogMetadata } from './antivirus.gateway';
 import type { AntivirusHttpConfig } from './antivirus.config';
 
 const lengthMismatch = new Error('SCANNER_LENGTH_MISMATCH');
@@ -25,6 +25,7 @@ export class HttpAntivirusGateway implements AntivirusGateway {
     source: Readable,
     size: number,
     deadline = AbortSignal.timeout(this.config.timeoutMs),
+    logMetadata?: ScanLogMetadata,
   ): Promise<AntivirusScanResponse> {
     if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_DEPOT_FILE_SIZE_BYTES) {
       source.destroy();
@@ -56,6 +57,7 @@ export class HttpAntivirusGateway implements AntivirusGateway {
     // An upstream error can precede the HTTP response. Observe it immediately.
     void upload.catch(() => {});
     try {
+      const { fileName, correlationId } = logMetadata ?? {};
       const response = await this.client.post<unknown>(this.config.url, meter, {
         adapter: 'http',
         headers: {
@@ -63,6 +65,14 @@ export class HttpAntivirusGateway implements AntivirusGateway {
           'Content-Type': 'application/octet-stream',
           'Content-Length': String(size),
           Accept: 'application/json',
+          ...(fileName &&
+            fileName.length <= 255 && {
+              'X-Scan-Filename': Buffer.from(fileName, 'utf8').toString('base64url'),
+            }),
+          ...(correlationId &&
+            /^[a-zA-Z0-9_-]{1,64}$/.test(correlationId) && {
+              'X-Correlation-Id': correlationId,
+            }),
         },
         signal: deadline,
         maxRedirects: 0,

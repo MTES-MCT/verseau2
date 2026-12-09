@@ -7,7 +7,7 @@ import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { createScannerServer } from '../src/server.ts';
+import { createScannerServer, type Metric } from '../src/server.ts';
 
 const scanBody = Buffer.from('inert test body');
 const scanBodyLength = Buffer.alloc(4);
@@ -21,6 +21,7 @@ async function startScanner(t: TestContext, scanTimeoutMs = 1000) {
   const directory = await mkdtemp(join(tmpdir(), 'av-test-'));
   const socketPath = join(directory, 'clamd.sock');
   const token = 'test-token-for-local-scanner-only';
+  const metrics: Metric[] = [];
   const server = createScannerServer({
     host: '127.0.0.1',
     port: 0,
@@ -30,7 +31,7 @@ async function startScanner(t: TestContext, scanTimeoutMs = 1000) {
     probeTimeoutMs: 100,
     signatureMaxAgeMs: 48 * 60 * 60 * 1000,
     production: false,
-  });
+  }, metric => metrics.push(metric));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
@@ -50,12 +51,13 @@ async function startScanner(t: TestContext, scanTimeoutMs = 1000) {
   return {
     server,
     socketPath,
+    metrics,
     ready: () => fetch(`http://127.0.0.1:${address.port}/health/ready`, {
       headers: { Authorization: authorization },
     }),
-    scan: (contentType = 'application/octet-stream') => fetch(scanUrl, {
+    scan: (contentType = 'application/octet-stream', headers: Record<string, string> = {}) => fetch(scanUrl, {
       method: 'POST',
-      headers: { Authorization: authorization, 'Content-Type': contentType },
+      headers: { Authorization: authorization, 'Content-Type': contentType, ...headers },
       body: scanBody,
     }),
     async scanPartial() {
@@ -227,6 +229,33 @@ test('a signature reload during a complete scan never certifies it as clean', as
   assert.equal(result.signatureVersion, '12346');
 });
 
+test('scan metrics include only validated metadata from authenticated requests', async t => {
+  const { scan, socketPath, metrics } = await startScanner(t);
+  const fileName = 'Bilan été 🧪.xml';
+  const correlationId = '01abc2345';
+  const headers = {
+    'X-Scan-Filename': Buffer.from(fileName).toString('base64url'),
+    'X-Correlation-Id': correlationId,
+  };
+  await expectFailure(await scan(undefined, { ...headers, Authorization: 'Bearer invalid' }), 401, 'UNAUTHORIZED', false);
+  assert.deepEqual(metrics, []);
+
+  await expectFailure(await scan(undefined, {
+    'X-Scan-Filename': Buffer.from('fake\nlog.xml').toString('base64url'),
+    'X-Correlation-Id': 'invalid, duplicate',
+  }), 503, 'CLAMD_UNAVAILABLE', true);
+  assert.deepEqual(Object.keys(metrics[0]!).sort(), ['durationMs', 'errorCode', 'event', 'verdict']);
+
+  const daemon = await startDaemon(socketPath, received =>
+    received.equals(streamWithTerminator) ? 'stream: OK\0' : engineReply(received));
+  t.after(() => once(daemon.close(), 'close'));
+  const response = await scan(undefined, headers);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).verdict, 'clean');
+  assert.deepEqual(metrics[1], { event: 'scan', verdict: 'clean', durationMs: metrics[1]!.durationMs,
+    fileName, correlationId });
+});
+
 for (const { name, reply, status, code, retryable } of [
   { name: 'zero-byte EOF', reply: '', status: 503, code: 'CLAMD_UNAVAILABLE', retryable: true },
   { name: 'partial reply', reply: 'stream: OK', status: 503, code: 'CLAMD_PROTOCOL', retryable: false },
@@ -234,15 +263,17 @@ for (const { name, reply, status, code, retryable } of [
   { name: 'timeout', reply: undefined, status: 504, code: 'SCAN_TIMEOUT', retryable: true },
 ]) {
   test(`${name} after submission preserves the error classification and cooldown`, async t => {
-    const { ready, scan, socketPath } = await startScanner(t);
+    const { ready, scan, socketPath, metrics } = await startScanner(t);
     const daemon = await startDaemon(socketPath, received =>
       received.equals(streamWithTerminator) ? reply : engineReply(received));
     t.after(() => once(daemon.close(), 'close'));
     const sha256 = createHash('sha256').update(scanBody).digest('hex');
     await expectFailure(await scan(), status, code, retryable, sha256);
-    const busy = await scan();
+    const busy = await scan(undefined, { 'X-Correlation-Id': 'next-scanner-attempt' });
     assert.equal(busy.headers.get('retry-after'), '1');
     await expectFailure(busy, 503, 'BUSY', true);
+    assert.deepEqual(metrics[1], { event: 'scan', verdict: 'error', errorCode: 'BUSY', durationMs: 0,
+      correlationId: 'next-scanner-attempt' });
     const readiness = await ready();
     assert.equal(readiness.status, 200);
     assert.equal((await readiness.json()).status, 'ready');

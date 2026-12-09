@@ -2,7 +2,8 @@
 
 Backend implementers: this is the canonical standalone wire contract (no shared workspace dependency).
 
-- `POST /scan`, `Authorization: Bearer <ANTIVIRUS_TOKEN>`, `Content-Type: application/octet-stream`. Raw bytes, never multipart, filenames or storage keys. No content encoding. Maximum **73,400,320 bytes (70 MiB)**, counted from the stream, including chunked requests. Exactly the limit is allowed. Client must verify its expected immutable object's byte count/hash itself; HTTP cannot detect a sender intentionally declaring a shorter valid body.
+- `POST /scan`, `Authorization: Bearer <ANTIVIRUS_TOKEN>`, `Content-Type: application/octet-stream`. The body is raw file bytes. No multipart or content encoding. Maximum **73,400,320 bytes (70 MiB)**, counted from the stream, including chunked requests. Exactly the limit is allowed. Client must verify its expected immutable object's byte count/hash itself; HTTP cannot detect a sender intentionally declaring a shorter valid body.
+- Optional log metadata: `X-Correlation-Id` (1–64 ASCII letters, digits, underscores or hyphens) and `X-Scan-Filename` (the stored filename as UTF-8, encoded as unpadded base64url). Filenames are limited to 255 UTF-16 code units and must be nonblank and free of path separators, control characters, line separators and bidirectional controls. The scanner omits invalid fields from logs without changing the scan result. Send the filename only; do not send a storage key.
 - Every route, including `GET /health/live` and `GET /health/ready`, requires the same token (minimum 32 printable non-space ASCII characters). No public unauthenticated probes.
 - Every scan/rejection JSON has all these keys:
 
@@ -42,4 +43,4 @@ interface ScanResult {
 `GET /health/live`: 200 `{ "status": "live" }` (process only).
 `GET /health/ready`: 200 `{ "status": "ready", "engineVersion": string, "signatureVersion": string, "signatureUpdatedAt": string }` only after clamd PING + VERSION and freshness validation; otherwise an error envelope above (503). Probes share one bounded in-flight check, not an unbounded daemon queue. Readiness is independent of scan-slot availability.
 
-All responses: JSON, `Cache-Control: no-store`, `Connection: close`. Allow time for the initial S3 request and the scanner's `SCAN_TIMEOUT_MS` (default 120000) in the client deadline; Verseau2 uses `ANTIVIRUS_TIMEOUT_MS` (default 150000) for both together. No automatic POST replay. Scanner never logs body/hash/token/filename/detection and has no object persistence.
+All responses: JSON, `Cache-Control: no-store`, `Connection: close`. Allow time for the initial S3 request and the scanner's `SCAN_TIMEOUT_MS` (default 120000) in the client deadline; Verseau2 uses `ANTIVIRUS_TIMEOUT_MS` (default 150000) for both together. No automatic POST replay. Scan logs include `fileName` and `correlationId` when valid metadata was sent. The scanner does not log file contents, hashes, tokens or detection labels and has no object persistence.

@@ -251,8 +251,9 @@ describe('HttpAntivirusGateway', () => {
     log.mockRestore();
   });
 
-  it('streams every byte through a real HTTP request without sending filenames', async () => {
+  it('streams every byte through a real HTTP request with log metadata in headers', async () => {
     const large = Buffer.alloc(200_000, 65);
+    const logMetadata = { fileName: 'Bilan été.xml', correlationId: '01abc2345' };
     let server: Server | undefined;
     try {
       server = createServer((request, response) => {
@@ -266,6 +267,8 @@ describe('HttpAntivirusGateway', () => {
           expect(request.headers['content-type']).toBe('application/octet-stream');
           expect(request.headers['content-length']).toBe(String(large.length));
           expect(request.headers['content-disposition']).toBeUndefined();
+          expect(request.headers['x-correlation-id']).toBe(logMetadata.correlationId);
+          expect(request.headers['x-scan-filename']).toBe(Buffer.from(logMetadata.fileName).toString('base64url'));
           response.writeHead(200, { 'Content-Type': 'application/json' });
           response.end(JSON.stringify({ ...clean, sha256: createHash('sha256').update(bytes).digest('hex') }));
         });
@@ -276,9 +279,9 @@ describe('HttpAntivirusGateway', () => {
         throw new Error('Expected TCP test listener');
       }
       const httpGateway = new HttpAntivirusGateway({ ...config, url: `http://127.0.0.1:${address.port}/scan` });
-      await expect(httpGateway.scanStream(Readable.from([large]), large.length)).resolves.toMatchObject({
-        verdict: 'clean',
-      });
+      await expect(
+        httpGateway.scanStream(Readable.from([large]), large.length, undefined, logMetadata),
+      ).resolves.toMatchObject({ verdict: 'clean' });
     } finally {
       await new Promise<void>((resolve, reject) => server?.close((error) => (error ? reject(error) : resolve())));
     }
