@@ -91,12 +91,12 @@ describe('WorkerService', () => {
     }
   });
 
-  it.each([QueueName.antivirus_scan])('forwards queue retry metadata and cancellation to %s', async (queueName) => {
+  it('forwards only queue retry metadata to the antivirus processor', async () => {
     const { handlers, process } = await setup();
     const signal = new AbortController().signal;
     const data = { depotId: 'dep_1' };
-    await handlers.get(queueName)!([{ id: 'job_1', data, retryCount: 1, retryLimit: 3, signal }]);
-    expect(process).toHaveBeenCalledWith(data, { retryCount: 1, retryLimit: 3, signal });
+    await handlers.get(QueueName.antivirus_scan)!([{ id: 'job_1', data, retryCount: 1, retryLimit: 3, signal }]);
+    expect(process).toHaveBeenCalledWith(data, { retryCount: 1, retryLimit: 3 });
   });
 
   it('calls file processing with only the job data', async () => {
@@ -160,7 +160,6 @@ describe('WorkerService', () => {
       expect(process).toHaveBeenCalledWith(job.data, {
         retryCount: 1,
         retryLimit: 2,
-        signal: undefined,
       });
     }
   });

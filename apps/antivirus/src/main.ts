@@ -15,7 +15,7 @@ async function main() {
     }
     host = addresses[0]!.address;
   }
-  const { server, abortActive } = createScannerServer(config, metric => console.log(JSON.stringify(metric)));
+  const server = createScannerServer(config, metric => console.log(JSON.stringify(metric)));
   server.on('error', () => {
     console.error('{"event":"server_error"}');
     process.exitCode = 1;
@@ -23,7 +23,6 @@ async function main() {
   server.listen(config.port, host, () => console.log('{"event":"listening"}'));
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.once(signal, () => {
-      abortActive();
       server.close();
       server.closeAllConnections();
     });

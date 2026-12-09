@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 
-// Scanner defaults to 120s: allow its structured timeout response to arrive first.
+// The scanner's 120s default leaves 30s for the initial S3 request and transport overhead.
 export const ANTIVIRUS_DEFAULT_TIMEOUT_MS = 150_000;
 
 export interface AntivirusHttpConfig {
@@ -15,6 +15,15 @@ export function isAntivirusBypassed(config: ConfigService): boolean {
     throw new Error('ANTIVIRUS_BYPASS must be true or false');
   }
   return bypass === 'true';
+}
+
+export function resolveAntivirusTimeoutMs(rawTimeout?: string | number | null): number {
+  const value = rawTimeout ?? ANTIVIRUS_DEFAULT_TIMEOUT_MS;
+  const timeoutMs = Number(value);
+  if (!/^\d+$/.test(String(value)) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) {
+    throw new Error('ANTIVIRUS_TIMEOUT_MS must be an integer between 1 and 600000');
+  }
+  return timeoutMs;
 }
 
 export function resolveAntivirusConfig(config: ConfigService): AntivirusHttpConfig {
@@ -52,11 +61,7 @@ export function resolveAntivirusConfig(config: ConfigService): AntivirusHttpConf
       throw new Error('Production ANTIVIRUS_URL requires a non-public Scalingo process-type private DNS hostname');
     }
   }
-  const rawTimeout = config.get<string | number>('ANTIVIRUS_TIMEOUT_MS') ?? ANTIVIRUS_DEFAULT_TIMEOUT_MS;
-  const timeoutMs = Number(rawTimeout);
-  if (!/^\d+$/.test(String(rawTimeout)) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) {
-    throw new Error('ANTIVIRUS_TIMEOUT_MS must be an integer between 1 and 600000');
-  }
+  const timeoutMs = resolveAntivirusTimeoutMs(config.get<string | number>('ANTIVIRUS_TIMEOUT_MS'));
   return { url: new URL('/scan', url).href, token, timeoutMs };
 }
 

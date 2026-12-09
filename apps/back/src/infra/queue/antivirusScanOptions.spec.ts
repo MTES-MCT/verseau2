@@ -9,7 +9,7 @@ describe('antivirus_scan bounded queue budget', () => {
       process.env.ANTIVIRUS_TIMEOUT_MS = original;
     }
   });
-  it('reserves download/persistence headroom beyond the HTTP timeout', () => {
+  it('reserves persistence headroom beyond the S3 and scanner deadline', () => {
     delete process.env.ANTIVIRUS_TIMEOUT_MS;
     expect(antivirusScanOptions()).toEqual({
       expireInSeconds: 300,
@@ -19,12 +19,12 @@ describe('antivirus_scan bounded queue budget', () => {
       retryDelayMax: 120,
     });
   });
-  it('keeps the lease above an explicitly increased HTTP timeout', () => {
+  it('keeps the lease above an explicitly increased scan deadline', () => {
     process.env.ANTIVIRUS_TIMEOUT_MS = '600000';
     expect(antivirusScanOptions().expireInSeconds).toBe(750);
   });
   it.each(['0', 'NaN', '600001'])('rejects invalid timeout %s', (timeout) => {
     process.env.ANTIVIRUS_TIMEOUT_MS = timeout;
-    expect(() => antivirusScanOptions()).toThrow('Invalid');
+    expect(() => antivirusScanOptions()).toThrow('ANTIVIRUS_TIMEOUT_MS');
   });
 });

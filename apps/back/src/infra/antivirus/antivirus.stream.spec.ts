@@ -136,13 +136,18 @@ describe('HttpAntivirusGateway.scanStream', () => {
     expect(source.destroyed).toBe(true);
   });
 
-  it('propagates caller cancellation to a stalled upload', async () => {
+  it('uses the caller deadline for both a stalled upload and the HTTP request', async () => {
     const source = new Readable({ read() {} });
     const controller = new AbortController();
-    const { gateway } = setup();
+    const { gateway, client } = setup();
     const result = gateway.scanStream(source, content.length, controller.signal);
     controller.abort();
     await expect(result).rejects.toMatchObject({ code: 'SCANNER_TIMEOUT', retryable: true });
+    expect(client.post).toHaveBeenCalledWith(
+      config.url,
+      expect.any(Readable),
+      expect.objectContaining({ signal: controller.signal }),
+    );
     expect(source.destroyed).toBe(true);
   });
 

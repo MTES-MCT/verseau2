@@ -1,9 +1,8 @@
-/** 90s clamd < 120s scanner < 150s HTTP (default) < 300s queue lease. */
+import { resolveAntivirusTimeoutMs } from '../antivirus/antivirus.config';
+
+/** Leave time for persistence after the S3 and scanner deadline. */
 export function antivirusScanOptions() {
-  const scanTimeoutMs = Number(process.env.ANTIVIRUS_TIMEOUT_MS ?? 150_000);
-  if (!Number.isInteger(scanTimeoutMs) || scanTimeoutMs < 1 || scanTimeoutMs > 600_000) {
-    throw new Error('Invalid ANTIVIRUS_TIMEOUT_MS');
-  }
+  const scanTimeoutMs = resolveAntivirusTimeoutMs(process.env.ANTIVIRUS_TIMEOUT_MS);
   return {
     expireInSeconds: Math.ceil(scanTimeoutMs / 1000) + 150,
     retryLimit: 3,

@@ -1,8 +1,7 @@
-/** Queue-provided retry metadata and cancellation; pg-boss owns execution timeouts. */
+/** Queue-provided retry metadata. */
 export interface FileProcessingAttempt {
   retryCount?: number;
   retryLimit?: number;
-  signal?: AbortSignal;
 }
 
 /** Never propagate client exceptions, filenames or credentials to worker logs. */

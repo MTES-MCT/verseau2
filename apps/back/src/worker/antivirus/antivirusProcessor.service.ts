@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { Readable } from 'node:stream';
 import { AntivirusStatus, DepotStatus, DepotStep, isAntivirusAccepted, type AntivirusScanResult } from '@lib/dossier';
 import { DepotService } from '@dossier/depot/depot.service';
 import type { DepotModel } from '@dossier/depot/depot.model';
@@ -9,8 +10,8 @@ import { DepotError } from '@dossier/depot/depotError';
 import type { FichierDeDepot } from '@dossier/depot/file/file';
 import { S3 } from '@infra/s3/s3';
 import { AntivirusGateway } from '@infra/antivirus/antivirus.gateway';
-import { AntivirusScanError } from '@infra/antivirus/antivirus.errors';
-import { isAntivirusBypassed } from '@infra/antivirus/antivirus.config';
+import { AntivirusScanError, AntivirusTransientError } from '@infra/antivirus/antivirus.errors';
+import { isAntivirusBypassed, resolveAntivirusTimeoutMs } from '@infra/antivirus/antivirus.config';
 import type { AsyncTask } from '@worker/asyncTask';
 import { FileProcessingError, type FileProcessingAttempt } from '@worker/fileProcessingAttempt';
 
@@ -25,14 +26,11 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
     private readonly config: ConfigService,
   ) {}
 
-  async process(job: FichierDeDepot, attempt: FileProcessingAttempt = {}): Promise<void> {
+  async process(job: FichierDeDepot, { retryCount = 0, retryLimit = 0 }: FileProcessingAttempt = {}): Promise<void> {
     const { depotId, filePath } = job;
-    const { retryCount = 0, retryLimit = 0, signal } = attempt;
     const canRetry = retryCount < retryLimit;
     try {
-      signal?.throwIfAborted();
       const depot = await this.depotService.findById(depotId);
-      signal?.throwIfAborted();
       if (!this.isPending(depot, filePath)) {
         return;
       }
@@ -50,9 +48,9 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
       if (bypassed) {
         response = { verdict: 'ignored' };
       } else if (!isAntivirusAccepted(analysis?.status)) {
-        const scan = await this.scanFile(filePath, signal);
+        const scan = await this.scanFile(filePath);
         if (scan instanceof AntivirusScanError) {
-          const reuseSavedVerdict = await this.handleScanFailure(job, scan, canRetry, signal);
+          const reuseSavedVerdict = await this.handleScanFailure(job, scan, canRetry);
           if (!reuseSavedVerdict) {
             return;
           }
@@ -60,9 +58,8 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
           response = scan;
         }
       }
-      signal?.throwIfAborted();
       // The verdict and process_file publication commit together under the depot row lock.
-      const saved = await this.evidence.completeScan(job, response, signal);
+      const saved = await this.evidence.completeScan(job, response);
       if (!saved) {
         return;
       }
@@ -74,9 +71,6 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
         throw new FileProcessingError('ANTIVIRUS_CLEAN_NOT_PERSISTED');
       }
     } catch (error: unknown) {
-      if (attempt.signal?.aborted) {
-        throw new FileProcessingError('ANTIVIRUS_CANCELLED');
-      }
       const conflict = typeof error === 'object' && error !== null && 'retryable' in error && error.retryable === false;
       if (conflict || !canRetry) {
         await this.reject(job, DepotError.ANTIVIRUS_TECHNICAL_FAILURE);
@@ -120,30 +114,32 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
     }
   }
 
-  private async scanFile(filePath: string, signal?: AbortSignal): Promise<AntivirusScanResult | AntivirusScanError> {
-    const { stream, size } = await this.s3.downloadStream(filePath, signal);
+  private async scanFile(filePath: string): Promise<AntivirusScanResult | AntivirusScanError> {
+    const timeoutMs = resolveAntivirusTimeoutMs(this.config.get<string | number>('ANTIVIRUS_TIMEOUT_MS'));
+    const deadline = AbortSignal.timeout(timeoutMs);
+    let stream: Readable | undefined;
     try {
-      signal?.throwIfAborted();
-      return await this.antivirus.scanStream(stream, size, signal);
+      const download = await this.s3.downloadStream(filePath, deadline);
+      stream = download.stream;
+      deadline.throwIfAborted();
+      const result = await this.antivirus.scanStream(stream, download.size, deadline);
+      deadline.throwIfAborted();
+      return result;
     } catch (error: unknown) {
       if (error instanceof AntivirusScanError) {
         return error;
       }
+      if (deadline.aborted) {
+        return new AntivirusTransientError('SCANNER_TIMEOUT', null);
+      }
       throw error;
     } finally {
-      stream.destroy();
+      stream?.destroy();
     }
   }
 
-  private async handleScanFailure(
-    job: FichierDeDepot,
-    error: AntivirusScanError,
-    canRetry: boolean,
-    signal?: AbortSignal,
-  ): Promise<boolean> {
-    signal?.throwIfAborted();
+  private async handleScanFailure(job: FichierDeDepot, error: AntivirusScanError, canRetry: boolean): Promise<boolean> {
     const saved = await this.evidence.recordScan(job.depotId, error.failure, job.filePath);
-    signal?.throwIfAborted();
     if (!saved) {
       return false;
     }

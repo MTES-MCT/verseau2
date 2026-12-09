@@ -290,16 +290,4 @@ describe('DepotAntivirusRepository one-to-one persistence', () => {
     await repository.completeScan(job);
     expect(queue.send).toHaveBeenCalledTimes(1);
   });
-
-  it('rolls back a scan and enqueue when its lease is cancelled during publication', async () => {
-    depot.status = DepotStatus.EN_COURS_DE_TRAITEMENT;
-    depot.step = DepotStep.PENDING;
-    const controller = new AbortController();
-    queue.send.mockImplementation(() => {
-      controller.abort();
-      return Promise.resolve('job-id');
-    });
-    await expect(repository.completeScan(job, clean, controller.signal)).rejects.toThrow();
-    expect(analysis).toBeNull();
-  });
 });

@@ -9,11 +9,7 @@ export interface DepotAntivirusGateway {
   /** Atomic, monotonic verdict persistence. Always inspect the returned persisted state. */
   recordScan(depotId: string, result: AntivirusScanResponse, expectedFilePath: string): Promise<DepotModel | null>;
   /** Persist a verdict/bypass and enqueue processing atomically. Omit result to reuse saved accepted state. */
-  completeScan(
-    job: FichierDeDepot,
-    result?: AntivirusCompletionResult,
-    signal?: AbortSignal,
-  ): Promise<DepotModel | null>;
+  completeScan(job: FichierDeDepot, result?: AntivirusCompletionResult): Promise<DepotModel | null>;
 }
 
 export const DepotAntivirusGateway = Symbol('DepotAntivirusGateway');

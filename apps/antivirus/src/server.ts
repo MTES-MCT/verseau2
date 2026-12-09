@@ -25,7 +25,6 @@ export function createScannerServer(config: Config, log: (metric: Metric) => voi
   let cooldownUntil = 0;
   let probe: Promise<EngineMetadata> | undefined;
   const expectedToken = createHash('sha256').update(`Bearer ${config.token}`).digest();
-  const controllers = new Set<AbortController>();
   const ready = () => {
     if (!probe) {
       probe = inspectEngine(config.socketPath, config.signatureMaxAgeMs, AbortSignal.timeout(config.probeTimeoutMs))
@@ -71,7 +70,6 @@ export function createScannerServer(config: Config, log: (metric: Metric) => voi
     busy = true;
     const started = performance.now();
     const controller = new AbortController();
-    controllers.add(controller);
     const timer = setTimeout(() => controller.abort(), config.scanTimeoutMs);
     const disconnect = () => {
       if (!response.writableFinished) {
@@ -109,7 +107,6 @@ export function createScannerServer(config: Config, log: (metric: Metric) => voi
       result = failureResult(failure, metadata, sha256);
     } finally {
       clearTimeout(timer);
-      controllers.delete(controller);
       response.off('close', disconnect);
       request.pause();
       if (daemonScanning) {
@@ -143,10 +140,5 @@ export function createScannerServer(config: Config, log: (metric: Metric) => voi
     // No parser error text or raw packet logging (may contain credentials/body).
     socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
   });
-  server.on('close', () => {
-    for (const controller of controllers) {
-      controller.abort();
-    }
-  });
-  return { server, abortActive: () => { for (const controller of controllers) { controller.abort(); } } };
+  return server;
 }

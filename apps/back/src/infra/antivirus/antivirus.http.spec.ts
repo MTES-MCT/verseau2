@@ -56,7 +56,7 @@ describe('HttpAntivirusGateway', () => {
         maxRedirects: 0,
         proxy: false,
         maxContentLength: 16384,
-        timeout: 150000,
+        signal: expect.any(AbortSignal) as unknown,
       }),
     );
   });

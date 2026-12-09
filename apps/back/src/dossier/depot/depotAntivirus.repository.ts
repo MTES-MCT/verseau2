@@ -37,11 +37,7 @@ export class DepotAntivirusRepository implements DepotAntivirusGateway {
     return this.dataSource.transaction((manager) => this.persist(manager, depotId, parsedResult, expectedFilePath));
   }
 
-  async completeScan(
-    job: FichierDeDepot,
-    result?: AntivirusCompletionResult,
-    signal?: AbortSignal,
-  ): Promise<DepotModel | null> {
+  async completeScan(job: FichierDeDepot, result?: AntivirusCompletionResult): Promise<DepotModel | null> {
     let parsed: AntivirusCompletionResult | undefined;
     if (result?.verdict === 'ignored') {
       parsed = result;
@@ -49,12 +45,10 @@ export class DepotAntivirusRepository implements DepotAntivirusGateway {
       parsed = antivirusScanResponseSchema.parse(result);
     }
     return this.dataSource.transaction(async (manager) => {
-      signal?.throwIfAborted();
       const entity = await manager.findOne(DepotEntity, {
         where: { id: job.depotId },
         lock: { mode: 'pessimistic_write' },
       });
-      signal?.throwIfAborted();
       if (
         !entity ||
         entity.path !== job.filePath ||
@@ -69,7 +63,6 @@ export class DepotAntivirusRepository implements DepotAntivirusGateway {
       const depot = parsed
         ? await this.persist(manager, job.depotId, parsed, job.filePath)
         : mapDepotEntityToModel(entity);
-      signal?.throwIfAborted();
       if (isAntivirusAccepted(depot?.antivirusAnalysis?.status) && !alreadyAccepted) {
         const id = await this.queue.send(QueueName.process_file, job, {
           db: { executeSql: async (sql, values) => ({ rows: await manager.query<object[]>(sql, values) }) },
@@ -78,7 +71,6 @@ export class DepotAntivirusRepository implements DepotAntivirusGateway {
           throw new Error('Failed to enqueue process_file');
         }
       }
-      signal?.throwIfAborted();
       return depot;
     });
   }

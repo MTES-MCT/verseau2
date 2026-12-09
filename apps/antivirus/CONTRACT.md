@@ -42,4 +42,4 @@ interface ScanResult {
 `GET /health/live`: 200 `{ "status": "live" }` (process only).
 `GET /health/ready`: 200 `{ "status": "ready", "engineVersion": string, "signatureVersion": string, "signatureUpdatedAt": string }` only after clamd PING + VERSION and freshness validation; otherwise an error envelope above (503). Probes share one bounded in-flight check, not an unbounded daemon queue. Readiness is independent of scan-slot availability.
 
-All responses: JSON, `Cache-Control: no-store`, `Connection: close`. Clients should use a timeout greater than `SCAN_TIMEOUT_MS` (default 120000), no automatic POST replay. Scanner never logs body/hash/token/filename/detection and has no object persistence.
+All responses: JSON, `Cache-Control: no-store`, `Connection: close`. Allow time for the initial S3 request and the scanner's `SCAN_TIMEOUT_MS` (default 120000) in the client deadline; Verseau2 uses `ANTIVIRUS_TIMEOUT_MS` (default 150000) for both together. No automatic POST replay. Scanner never logs body/hash/token/filename/detection and has no object persistence.

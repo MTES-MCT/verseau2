@@ -16,7 +16,6 @@ export interface QueueJob<TData = object> {
   data: TData;
   retryLimit?: number;
   retryCount?: number;
-  signal?: AbortSignal;
   expireInSeconds?: number;
   startedOn?: Date;
 }

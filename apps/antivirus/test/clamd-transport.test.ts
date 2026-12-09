@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rename, rm, unlink } from 'node:fs/promises';
 import { request } from 'node:http';
-import { createServer } from 'node:net';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -15,16 +15,16 @@ scanBodyLength.writeUInt32BE(scanBody.length);
 const streamChunk = Buffer.concat([Buffer.from('zINSTREAM\0'), scanBodyLength, scanBody]);
 const streamWithTerminator = Buffer.concat([streamChunk, Buffer.alloc(4)]);
 
-async function startScanner(t: TestContext) {
+async function startScanner(t: TestContext, scanTimeoutMs = 1000) {
   const directory = await mkdtemp(join(tmpdir(), 'av-test-'));
   const socketPath = join(directory, 'clamd.sock');
   const token = 'test-token-for-local-scanner-only';
-  const { server } = createScannerServer({
+  const server = createScannerServer({
     host: '127.0.0.1',
     port: 0,
     token,
     socketPath,
-    scanTimeoutMs: 1000,
+    scanTimeoutMs,
     probeTimeoutMs: 100,
     signatureMaxAgeMs: 48 * 60 * 60 * 1000,
     production: false,
@@ -32,7 +32,12 @@ async function startScanner(t: TestContext) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
-    await once(server.close(), 'close');
+    if (server.listening) {
+      const closed = once(server, 'close');
+      server.close();
+      server.closeAllConnections();
+      await closed;
+    }
     await rm(directory, { recursive: true, force: true });
   });
 
@@ -41,6 +46,7 @@ async function startScanner(t: TestContext) {
   const scanUrl = `http://127.0.0.1:${address.port}/scan`;
   const authorization = `Bearer ${token}`;
   return {
+    server,
     socketPath,
     ready: () => fetch(`http://127.0.0.1:${address.port}/health/ready`, {
       headers: { Authorization: authorization },
@@ -76,12 +82,12 @@ async function startScanner(t: TestContext) {
   };
 }
 
-async function startDaemon(socketPath: string, reply: (received: Buffer) => string | undefined) {
+async function startDaemon(socketPath: string, reply: (received: Buffer, socket: Socket) => string | undefined) {
   const server = createServer(socket => {
     let received = Buffer.alloc(0);
     const onData = (chunk: Buffer) => {
       received = Buffer.concat([received, chunk]);
-      const response = reply(received);
+      const response = reply(received, socket);
       if (response !== undefined) {
         socket.off('data', onData);
         socket.end(response);
@@ -158,6 +164,30 @@ test('readiness probe timeouts and scan timeouts retain their respective error c
   t.after(() => once(daemon.close(), 'close'));
   await expectFailure(await ready(), 503, 'CLAMD_UNAVAILABLE', true);
   await expectFailure(await scan(), 504, 'SCAN_TIMEOUT', true);
+});
+
+test('closing active HTTP connections also closes the clamd scan socket', { timeout: 3000 }, async t => {
+  const { server, scan, socketPath } = await startScanner(t, 20_000);
+  const submitted = Promise.withResolvers<{ closed: Promise<unknown> }>();
+  let activeSocket: Socket | undefined;
+  const daemon = await startDaemon(socketPath, (received, socket) => {
+    if (received.equals(streamWithTerminator)) {
+      activeSocket = socket;
+      submitted.resolve({ closed: once(socket, 'close', { signal: AbortSignal.timeout(2000) }) });
+    }
+    return engineReply(received);
+  });
+  t.after(() => {
+    activeSocket?.destroy();
+    return once(daemon.close(), 'close');
+  });
+
+  const rejected = assert.rejects(scan());
+  const { closed } = await submitted.promise;
+  const shutdown = once(server, 'close');
+  server.close();
+  server.closeAllConnections();
+  await Promise.all([closed, shutdown, rejected]);
 });
 
 test('zero-byte EOF during an incomplete upload is retryable and does not start cooldown', async t => {

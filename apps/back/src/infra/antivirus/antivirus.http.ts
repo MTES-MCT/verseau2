@@ -36,12 +36,15 @@ export class HttpAntivirusGateway implements AntivirusGateway {
     return this.request(stream, buffer.length, () => sha256);
   }
 
-  async scanStream(source: Readable, size: number, signal?: AbortSignal): Promise<AntivirusScanResult> {
+  async scanStream(
+    source: Readable,
+    size: number,
+    deadline = AbortSignal.timeout(this.config.timeoutMs),
+  ): Promise<AntivirusScanResult> {
     if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_DEPOT_FILE_SIZE_BYTES) {
       source.destroy();
       throw new AntivirusUnscannableError('PAYLOAD_TOO_LARGE', null);
     }
-    const deadline = AbortSignal.any([AbortSignal.timeout(this.config.timeoutMs), ...(signal ? [signal] : [])]);
     const hash = createHash('sha256');
     let bytes = 0;
     let sha256: string | null = null;
@@ -106,7 +109,6 @@ export class HttpAntivirusGateway implements AntivirusGateway {
           'Content-Length': String(size),
           Accept: 'application/json',
         },
-        timeout: this.config.timeoutMs,
         signal,
         maxRedirects: 0,
         proxy: false,

@@ -116,7 +116,6 @@ export class WorkerService implements OnModuleInit {
                         ? await this.antivirusProcessorService.process(job.data, {
                             retryCount: job.retryCount,
                             retryLimit: job.retryLimit,
-                            signal: job.signal,
                           })
                         : await this.fileProcessorService.process(job.data);
                     this.logJobCompleted(context, startedAt);
