@@ -120,17 +120,19 @@ export class LanceleauRepository implements LanceleauGateway {
       return new Set();
     }
 
-    // Renvoyer le code demandé et conserver la comparaison des colonnes CHAR du référentiel.
+    // ANY infère le type de la colonne du référentiel (bpchar en production).
+    // L'ordinalité conserve le code exact du fichier.
     const repository = { fan: this.fanRepository, par: this.parRepository, urf: this.urfRepository }[table];
-    const rows = await repository.query<{ rfa: string }[]>(
-      `SELECT codes.rfa
-       FROM unnest($1::text[]) AS codes(rfa)
-       WHERE EXISTS (
-         SELECT 1 FROM lanceleau.${table} ref WHERE ref.${table}_rfa = codes.rfa::bpchar
-       )`,
+    const rows = await repository.query<{ position: number }[]>(
+      `WITH matching AS (
+         SELECT ${table}_rfa FROM lanceleau.${table} WHERE ${table}_rfa = ANY($1)
+       )
+       SELECT codes.position::int AS position
+       FROM unnest($1) WITH ORDINALITY AS codes(rfa, position)
+       WHERE EXISTS (SELECT 1 FROM matching WHERE matching.${table}_rfa = codes.rfa)`,
       [rfas],
     );
-    return new Set(rows.map(({ rfa }) => rfa));
+    return new Set(rows.map(({ position }) => rfas[position - 1]));
   }
 
   async hasRole(prCdn: number, roleCdn: number): Promise<boolean> {

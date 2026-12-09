@@ -13,7 +13,6 @@ import {
 } from '@lib/dossier';
 import { ControleIndividuelWithoutSuccess, ControleMapper } from '../isov1/controle.mapper';
 import { ControleGateway } from '../controle.gateway';
-import { RoseauGateway } from '@referentiel/roseau/roseau.gateway';
 import { MasaProvider } from '@masa/masa.provider';
 import { filterFctAssainissementForMetierV2 } from '@dossier/controle/metierv2/filterFctAssainissementForMetierV2';
 import { CapaciteNominaleBySandreCda, CmaBySandreCdaAndParam, ProductionBoueZero } from '@masa/masa.dto';
@@ -23,7 +22,6 @@ import { ControleMetierV2Pfas } from './controleMetierV2Pfas';
 export class ControleMetierV2Service {
   constructor(
     @Inject(ControleGateway) private readonly controleGateway: ControleGateway,
-    @Inject(RoseauGateway) private readonly roseauGateway: RoseauGateway,
     @Inject(MasaProvider) private readonly masaProvider: MasaProvider,
     private readonly controleMetierV2Pfas: ControleMetierV2Pfas,
     private readonly controleMapper: ControleMapper,
@@ -132,7 +130,7 @@ export class ControleMetierV2Service {
     if (steuCdas.length === 0 || isNaN(year)) {
       return Promise.resolve([]);
     }
-    return this.roseauGateway.findCapaciteNominaleBatch([...new Set(steuCdas)], year);
+    return this.masaProvider.findCapaciteNominaleBatch([...new Set(steuCdas)], year);
   }
 
   // CTL041: Analyse des concentrations en DCO hors fourchette (300 < DCO < 1700)

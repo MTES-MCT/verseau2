@@ -5,7 +5,6 @@ import { ControleGateway } from '../controle.gateway';
 import { ControleMapper } from '../isov1/controle.mapper';
 import { FctAssainissement } from '@lib/parser';
 import { CodeParametre, ControleName, ControleType, ErrorCode } from '@lib/dossier';
-import { RoseauGateway } from '@referentiel/roseau/roseau.gateway';
 import { MasaProvider } from '@masa/masa.provider';
 import { CmaBySandreCdaAndParam, ProductionBoueZero } from '@masa/masa.dto';
 import { ControleModel, CreateControleModel } from '../controle.model';
@@ -35,7 +34,6 @@ function createFctWithAnalyses(
 
 describe('ControleMetierV2Service', () => {
   let service: ControleMetierV2Service;
-  let roseauGateway: jest.Mocked<RoseauGateway>;
   let masaProvider: jest.Mocked<MasaProvider>;
   let controleGateway: jest.Mocked<ControleGateway>;
   let controleMapper: jest.Mocked<ControleMapper>;
@@ -49,12 +47,6 @@ describe('ControleMetierV2Service', () => {
           provide: ControleGateway,
           useValue: {
             createControles: jest.fn(),
-          },
-        },
-        {
-          provide: RoseauGateway,
-          useValue: {
-            findCapaciteNominaleBatch: jest.fn(),
           },
         },
         {
@@ -78,7 +70,6 @@ describe('ControleMetierV2Service', () => {
     }).compile();
 
     service = module.get<ControleMetierV2Service>(ControleMetierV2Service);
-    roseauGateway = module.get(RoseauGateway);
     masaProvider = module.get(MasaProvider);
     controleGateway = module.get(ControleGateway);
     controleMapper = module.get(ControleMapper);
@@ -152,13 +143,12 @@ describe('ControleMetierV2Service', () => {
       masaProvider.findConcentrationsMoyennesBatch.mockResolvedValue([]);
       masaProvider.findProductionBoueZeroBatch.mockResolvedValue([]);
       masaProvider.findChargeEntranteMaxComparison.mockResolvedValue([]);
-      roseauGateway.findCapaciteNominaleBatch.mockResolvedValue([]);
     });
 
     it('should pass only applicable controls to the mapper', async () => {
       const verifyPfasControlsSpy = jest.spyOn(controleMetierV2Pfas, 'verifyPfasControls');
       const capacities = [{ ouvrageDepollutionCode: 'STEU1', capaciteNominaleEH: 10000 }];
-      roseauGateway.findCapaciteNominaleBatch.mockResolvedValue(capacities);
+      masaProvider.findCapaciteNominaleBatch.mockResolvedValue(capacities);
       const multiPlantXml = {
         ...xmlObj,
         ouvrages: [
@@ -212,9 +202,8 @@ describe('ControleMetierV2Service', () => {
       expect(calledControles).not.toContain(null);
       expect(verifyPfasControlsSpy).toHaveBeenCalledTimes(1);
       expect(verifyPfasControlsSpy).toHaveBeenCalledWith(multiPlantXml, capacities);
-      expect(roseauGateway.findCapaciteNominaleBatch).toHaveBeenCalledTimes(1);
-      expect(roseauGateway.findCapaciteNominaleBatch).toHaveBeenCalledWith(['STEU1', 'STEU2'], 2024);
-      expect(masaProvider.findCapaciteNominaleBatch).not.toHaveBeenCalled();
+      expect(masaProvider.findCapaciteNominaleBatch).toHaveBeenCalledTimes(1);
+      expect(masaProvider.findCapaciteNominaleBatch).toHaveBeenCalledWith(['STEU1', 'STEU2'], 2024);
     });
 
     it('should pass tousControles results to the mapper and return createdControles from the gateway', async () => {
@@ -514,7 +503,7 @@ describe('ControleMetierV2Service', () => {
 
   describe('verifyVolumeA3A4VsCapaciteEH', () => {
     it('should not apply when capacity is below the threshold', async () => {
-      roseauGateway.findCapaciteNominaleBatch.mockResolvedValue([
+      masaProvider.findCapaciteNominaleBatch.mockResolvedValue([
         { ouvrageDepollutionCode: 'STEU1', capaciteNominaleEH: 1000 },
       ]);
 
@@ -552,11 +541,11 @@ describe('ControleMetierV2Service', () => {
       const result = await service.verifyVolumeA3A4VsCapaciteEH(xmlObj);
 
       expect(result).toBeNull();
-      expect(roseauGateway.findCapaciteNominaleBatch).toHaveBeenCalledWith(['STEU1'], 2024);
+      expect(masaProvider.findCapaciteNominaleBatch).toHaveBeenCalledWith(['STEU1'], 2024);
     });
 
     it('should return an error when volume A3 exceeds threshold', async () => {
-      roseauGateway.findCapaciteNominaleBatch.mockResolvedValue([
+      masaProvider.findCapaciteNominaleBatch.mockResolvedValue([
         { ouvrageDepollutionCode: 'STEU1', capaciteNominaleEH: 2001 },
       ]);
 
@@ -600,7 +589,7 @@ describe('ControleMetierV2Service', () => {
     });
 
     it('should return an error when volume A4 exceeds threshold', async () => {
-      roseauGateway.findCapaciteNominaleBatch.mockResolvedValue([
+      masaProvider.findCapaciteNominaleBatch.mockResolvedValue([
         { ouvrageDepollutionCode: 'STEU1', capaciteNominaleEH: 2001 },
       ]);
 
@@ -644,7 +633,7 @@ describe('ControleMetierV2Service', () => {
     });
 
     it('should return an error when both volumes exceed threshold', async () => {
-      roseauGateway.findCapaciteNominaleBatch.mockResolvedValue([
+      masaProvider.findCapaciteNominaleBatch.mockResolvedValue([
         { ouvrageDepollutionCode: 'STEU1', capaciteNominaleEH: 2001 },
       ]);
 
@@ -688,7 +677,7 @@ describe('ControleMetierV2Service', () => {
     });
 
     it('should not apply when capacity is not found', async () => {
-      roseauGateway.findCapaciteNominaleBatch.mockResolvedValue([]);
+      masaProvider.findCapaciteNominaleBatch.mockResolvedValue([]);
 
       const xmlObj: FctAssainissement = {
         scenario: {
@@ -718,7 +707,7 @@ describe('ControleMetierV2Service', () => {
     });
 
     it('should not apply when volumes are missing', async () => {
-      roseauGateway.findCapaciteNominaleBatch.mockResolvedValue([
+      masaProvider.findCapaciteNominaleBatch.mockResolvedValue([
         { ouvrageDepollutionCode: 'STEU1', capaciteNominaleEH: 1000 },
       ]);
 
@@ -767,11 +756,11 @@ describe('ControleMetierV2Service', () => {
       expect(result!.errors).toHaveLength(1);
       expect(result!.errors[0].code).toBe(ErrorCode.E2_051);
       expect(result!.errors[0].params).toEqual([undefined]);
-      expect(roseauGateway.findCapaciteNominaleBatch).not.toHaveBeenCalled();
+      expect(masaProvider.findCapaciteNominaleBatch).not.toHaveBeenCalled();
     });
 
     it('should not apply control when capacity is less than or equal to 2000 EH', async () => {
-      roseauGateway.findCapaciteNominaleBatch.mockResolvedValue([
+      masaProvider.findCapaciteNominaleBatch.mockResolvedValue([
         { ouvrageDepollutionCode: 'STEU1', capaciteNominaleEH: 2000 },
       ]);
 
@@ -809,11 +798,11 @@ describe('ControleMetierV2Service', () => {
       const result = await service.verifyVolumeA3A4VsCapaciteEH(xmlObj);
 
       expect(result).toBeNull();
-      expect(roseauGateway.findCapaciteNominaleBatch).toHaveBeenCalledWith(['STEU1'], 2024);
+      expect(masaProvider.findCapaciteNominaleBatch).toHaveBeenCalledWith(['STEU1'], 2024);
     });
 
     it('should apply control when capacity is greater than 2000 EH', async () => {
-      roseauGateway.findCapaciteNominaleBatch.mockResolvedValue([
+      masaProvider.findCapaciteNominaleBatch.mockResolvedValue([
         { ouvrageDepollutionCode: 'STEU1', capaciteNominaleEH: 2001 },
       ]);
 
@@ -853,7 +842,7 @@ describe('ControleMetierV2Service', () => {
       expect(result!.name).toBe(ControleName.CTL051);
       expect(result!.errors).toHaveLength(1);
       expect(result!.errors[0].code).toBe(ErrorCode.E2_051);
-      expect(roseauGateway.findCapaciteNominaleBatch).toHaveBeenCalledWith(['STEU1'], 2024);
+      expect(masaProvider.findCapaciteNominaleBatch).toHaveBeenCalledWith(['STEU1'], 2024);
     });
   });
 
@@ -2164,7 +2153,7 @@ describe('ControleMetierV2Service', () => {
     });
 
     it('should not apply CTL051 when only one volume is available or dates do not match', async () => {
-      roseauGateway.findCapaciteNominaleBatch.mockResolvedValue([
+      masaProvider.findCapaciteNominaleBatch.mockResolvedValue([
         { ouvrageDepollutionCode: 'STEU1', capaciteNominaleEH: 3000 },
       ]);
       const withOnlyA3 = createFctWithAnalyses([{ cdParametre: CodeParametre.Volume.toString(), rsAnalyse: '1000' }]);

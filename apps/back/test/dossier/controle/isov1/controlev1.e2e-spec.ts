@@ -170,6 +170,7 @@ describe('ControleV1Service (e2e)', () => {
               {
                 numeroPointMesure: '1',
                 prelevement: [
+                  // sup_rfa est bpchar en production : '3 ' correspond au support '3' (CTL006 en succès).
                   { cdSupport: '3 ', accrePrlvt: 'M', analyse: [analyse] },
                   {
                     cdSupport: '3',
@@ -207,7 +208,6 @@ describe('ControleV1Service (e2e)', () => {
         })),
       );
       for (const [name, error, code] of [
-        [ControleName.CTL006, ErrorCode.E2_006, '3 '],
         [ControleName.CTL011, ErrorCode.E2_011, 'A'],
         [ControleName.CTL016, ErrorCode.E2_016, 'M'],
         [ControleName.CTL017, ErrorCode.E2_017, '1'],
@@ -226,6 +226,7 @@ describe('ControleV1Service (e2e)', () => {
         }
       }
       for (const name of [
+        ControleName.CTL006,
         ControleName.CTL007,
         ControleName.CTL009,
         ControleName.CTL010,
