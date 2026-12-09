@@ -134,7 +134,7 @@ describe('ControleV1Service (e2e)', () => {
 
     afterEach(() => jest.restoreAllMocks());
 
-    it('charge les supports et les références des analyses en cinq requêtes et conserve les erreurs dans leur ordre', async () => {
+    it('partage la requête Roseau entre les analyses, prélèvements et rejets, et conserve les erreurs dans leur ordre', async () => {
       await seedTlref(dataSource, 1, 'LREF_43', '1');
       await seedTlref(dataSource, 2, 'LREF_18', '1');
       await seedTlref(dataSource, 3, 'LREF_17', '1');
@@ -160,13 +160,37 @@ describe('ControleV1Service (e2e)', () => {
       });
       const fctAssainissement = createTestFctAssainissement({
         ouvrages: [
-          createTestOuvrage('0600000001', {
-            prelevements: [
-              { cdSupport: '3 ', analyses: [analyse] },
-              { cdSupport: '3', analyses: [{ ...analyse, statutRsAnalyse: '2', cdMethode: 'M', accreAna: 'A' }] },
-              { cdSupport: '3 ', analyses: [analyse] },
+          {
+            cdOuvrageDepollution: '0600000001',
+            valeurCaracteristiqueRejets: [
+              { periodeCalcul: '1', destination: { cdOuvrageAval: '', typeOuvrageAval: '1' } },
+              { periodeCalcul: '1', destination: { cdOuvrageAval: '', typeOuvrageAval: '1' } },
             ],
-          }),
+            pointMesure: [
+              {
+                numeroPointMesure: '1',
+                prelevement: [
+                  { cdSupport: '3 ', accrePrlvt: 'M', analyse: [analyse] },
+                  {
+                    cdSupport: '3',
+                    accrePrlvt: 'A',
+                    analyse: [{ ...analyse, statutRsAnalyse: '2', cdMethode: 'M', accreAna: 'A' }],
+                  },
+                  { cdSupport: '3 ', analyse: [analyse] },
+                ],
+              },
+            ],
+          },
+        ],
+        systemesCollecte: [
+          {
+            pointMesure: [
+              {
+                numeroPointMesure: '2',
+                prelevement: [{ cdSupport: '', accrePrlvt: 'M', analyse: [] }],
+              },
+            ],
+          },
         ],
       });
 
@@ -186,6 +210,9 @@ describe('ControleV1Service (e2e)', () => {
         [ControleName.CTL006, ErrorCode.E2_006, '3 '],
         [ControleName.CTL011, ErrorCode.E2_011, 'A'],
         [ControleName.CTL016, ErrorCode.E2_016, 'M'],
+        [ControleName.CTL017, ErrorCode.E2_017, '1'],
+        [ControleName.CTL018, ErrorCode.E2_018, '1'],
+        [ControleName.CTL036, ErrorCode.E2_036, 'M'],
       ] as const) {
         const failures = controles.filter((controle) => controle.name === name);
         expect(failures).toHaveLength(2);
@@ -224,6 +251,54 @@ describe('ControleV1Service (e2e)', () => {
       await controleV1Service.execute('dep_test_analyse_empty', fctAssainissement);
       expect(queries).toHaveLength(0);
     });
+  });
+
+  it('charge les STEU, les intervenants, les SCL et les liens maître d’ouvrage par lot', async () => {
+    await seedSteu(dataSource, 1, 'STEU1');
+    await seedSteu(dataSource, 2, 'STEU2');
+    await seedSteu(dataSource, 3, 'AVAL');
+    await seedItv(dataSource, 101, 'OWNER1');
+    await seedItv(dataSource, 102, 'OWNER2');
+    await seedCxnadm(dataSource, 1, 1, 101);
+    await seedCxnadm(dataSource, 2, 1, 102);
+    await seedScl(dataSource, 1, 'SCL1');
+    await seedDepot(dataSource, 'dep_test_ouvrage_batch');
+
+    const fctAssainissement = createTestFctAssainissement({
+      ouvrages: [
+        {
+          cdOuvrageDepollution: 'STEU1',
+          maitreOuvrage: { cdIntervenant: 'OWNER1' },
+          pointMesure: [],
+          valeurCaracteristiqueRejets: [{ periodeCalcul: '', destination: { cdOuvrageAval: 'AVAL' } }],
+        },
+        { cdOuvrageDepollution: 'STEU2', maitreOuvrage: { cdIntervenant: 'OWNER2' }, pointMesure: [] },
+      ],
+      systemesCollecte: [
+        { cdSystemeCollecte: 'SCL1', pointMesure: [] },
+        { cdSystemeCollecte: 'SCL2', pointMesure: [] },
+        { cdSystemeCollecte: 'SCL2', pointMesure: [] },
+      ],
+    });
+
+    const queryLog = jest.spyOn(dataSource.logger, 'logQuery');
+    try {
+      const controles = await controleV1Service.execute('dep_test_ouvrage_batch', fctAssainissement);
+      const queries = queryLog.mock.calls.map(([query]) => query.replaceAll('"', ''));
+      for (const table of ['roseau.steu', 'lanceleau.itv', 'roseau.scl', 'roseau.cxnadm']) {
+        expect(queries.filter((query) => query.includes(`FROM ${table} `))).toHaveLength(1);
+      }
+      expect(controles.filter(({ name }) => name === ControleName.CTL003)).toMatchObject([
+        { success: false, error: ErrorCode.E2_004, errorParams: ['OWNER2', 'STEU2'] },
+      ]);
+      expect(controles.filter(({ name }) => name === ControleName.CTL014)).toMatchObject([{ success: true }]);
+      expect(controles.filter(({ name }) => name === ControleName.CTL019)).toMatchObject([{ success: true }]);
+      expect(controles.filter(({ name }) => name === ControleName.CTL022)).toMatchObject([
+        { success: false, error: ErrorCode.E2_022, errorParams: ['SCL2'] },
+      ]);
+    } finally {
+      queryLog.mockRestore();
+    }
   });
 
   describe('CTL002 - verifySteuExists', () => {

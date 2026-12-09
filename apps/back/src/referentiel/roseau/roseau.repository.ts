@@ -162,6 +162,23 @@ export class RoseauRepository implements RoseauGateway {
     return this.cxnadmRepository.findOne({ where: { moSteuCdn: steuCdn, steuItvCdn: itvCdn } });
   }
 
+  async checkMoSteuLinksBatch(links: { steuCdn: number; itvCdn: number }[]): Promise<Set<string>> {
+    if (links.length === 0) {
+      return new Set();
+    }
+
+    const rows = await this.cxnadmRepository.query<{ steu_cdn: number; itv_cdn: number }[]>(
+      `SELECT links.steu_cdn, links.itv_cdn
+       FROM unnest($1::bigint[], $2::bigint[]) AS links(steu_cdn, itv_cdn)
+       WHERE EXISTS (
+         SELECT 1 FROM roseau.cxnadm a
+         WHERE a.mo_steu_cdn = links.steu_cdn AND a.steu_itv_cdn = links.itv_cdn
+       )`,
+      [links.map(({ steuCdn }) => steuCdn), links.map(({ itvCdn }) => itvCdn)],
+    );
+    return new Set(rows.map(({ steu_cdn, itv_cdn }) => `${steu_cdn}:${itv_cdn}`));
+  }
+
   async checkExpSteuLinksBatch(links: { steuCdn: number; itvCdn: number }[]): Promise<Set<string>> {
     if (links.length === 0) {
       return new Set();

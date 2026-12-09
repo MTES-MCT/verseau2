@@ -23,14 +23,6 @@ export interface AnalyseReferenceData {
   references: Map<AnalyseReferenceField, Set<string>>;
 }
 
-export interface ControleV1MasaData {
-  steus: SteuCdnBySandreCda[];
-  itvs: ItvCdnByRfa[];
-  validExpSteuLinks: Set<string>;
-  existingPmos: Set<string>;
-  validSclAgaLinks: Set<string>;
-}
-
 @Injectable()
 export class ControleV1DataFetcherService {
   constructor(
@@ -39,15 +31,16 @@ export class ControleV1DataFetcherService {
     @Inject(LanceleauGateway) private readonly lanceleauGateway: LanceleauGateway,
   ) {}
 
-  async load(
-    fctAssainissement: FctAssainissement,
-  ): Promise<ControleV1MasaData & { analyseData: AnalyseReferenceData; existingSupports: Set<string> }> {
-    const [masaData, analyseData, existingSupports] = await Promise.all([
-      this.loadMasaData(fctAssainissement),
-      this.loadAnalyseReferences(fctAssainissement),
+  async load(fctAssainissement: FctAssainissement) {
+    const rejets = fctAssainissement.ouvrages.flatMap((ouvrage) => ouvrage.valeurCaracteristiqueRejets ?? []);
+    const ouvrageAvalCdas = rejets.map(({ destination }) => destination.cdOuvrageAval).filter(Boolean);
+    const tlrefOccurrences = this.collectTlrefOccurrences(fctAssainissement, rejets);
+    const [ouvrageData, referenceData, existingSupports] = await Promise.all([
+      this.loadOuvrageData(fctAssainissement, ouvrageAvalCdas),
+      this.loadReferences(fctAssainissement, tlrefOccurrences),
       this.loadSupportReferences(fctAssainissement),
     ]);
-    return { ...masaData, analyseData, existingSupports };
+    return { ...ouvrageData, ...referenceData, ouvrageAvalCdas, tlrefOccurrences, existingSupports };
   }
 
   private loadSupportReferences(fctAssainissement: FctAssainissement): Promise<Set<string>> {
@@ -64,37 +57,104 @@ export class ControleV1DataFetcherService {
     return this.lanceleauGateway.findExistingSupRfas([...codes]);
   }
 
-  // Préchargement batch des données MASA (CTL002, CTL004, CTL005, CTL023)
-  // Un seul appel par type de données pour tout le fichier, en parallèle.
-  // Quand l'API REST MASA sera disponible, seul MasaProvider changera.
-  private async loadMasaData(fctAssainissement: FctAssainissement): Promise<ControleV1MasaData> {
-    const steuCdas = this.extractSteuCdas(fctAssainissement);
-    const exploitantRfas = this.extractExploitantRfas(fctAssainissement);
-    const [steus, itvs] = await Promise.all([
-      this.masaProvider.findSteuBatchBySandreCdas(steuCdas),
-      this.masaProvider.findItvBatchByRfas(exploitantRfas),
-    ]);
-
-    // Les liens CxnAdm dépendent des steuCdn/itvCdn récupérés ci-dessus
-    const pmoQueries = this.extractPmoQueries(fctAssainissement);
-    const sclLinks = this.extractSclLinks(fctAssainissement);
-    const expLinks = this.extractExpLinks(fctAssainissement, steus, itvs);
-    const [existingPmos, validSclAgaLinks, validExpSteuLinks] = await Promise.all([
-      this.masaProvider.checkPmoExistenceBatch(pmoQueries),
-      this.masaProvider.checkSclAgglomerationLinksBatch(sclLinks),
-      this.masaProvider.checkExpSteuLinksBatch(expLinks),
+  private async loadOuvrageData(fctAssainissement: FctAssainissement, ouvrageAvalCdas: string[]) {
+    const steuCdas = new Set(ouvrageAvalCdas);
+    const intervenantRfas = new Set<string>();
+    const emetteurRfa = fctAssainissement.scenario.emetteur?.cdIntervenant;
+    if (emetteurRfa) {
+      intervenantRfas.add(emetteurRfa);
+    }
+    for (const ouvrage of fctAssainissement.ouvrages) {
+      if (ouvrage.cdOuvrageDepollution) {
+        steuCdas.add(ouvrage.cdOuvrageDepollution);
+      }
+      if (ouvrage.maitreOuvrage?.cdIntervenant) {
+        intervenantRfas.add(ouvrage.maitreOuvrage.cdIntervenant);
+      }
+      if (ouvrage.exploitant?.cdIntervenant) {
+        intervenantRfas.add(ouvrage.exploitant.cdIntervenant);
+      }
+    }
+    const sclCdas = new Set(fctAssainissement.systemesCollecte.map((scl) => scl.cdSystemeCollecte).filter(Boolean));
+    const { references, exploitantLinks } = this.loadMasaData(fctAssainissement, [...steuCdas], [...intervenantRfas]);
+    const [masaReferences, validExpSteuLinks, scls, validMoSteuLinks] = await Promise.all([
+      references,
+      exploitantLinks,
+      this.roseauGateway.findSclsBySandreCdas([...sclCdas]),
+      references.then(({ steus, itvs }) =>
+        this.roseauGateway.checkMoSteuLinksBatch(
+          this.extractSteuItvLinks(fctAssainissement, steus, itvs, 'maitreOuvrage'),
+        ),
+      ),
     ]);
 
     return {
-      steus,
-      itvs,
+      ...masaReferences,
+      intervenantRfas,
+      sclCdas,
+      existingScls: new Set(scls.map((scl) => scl.systemeCollecteCode)),
+      validMoSteuLinks,
       validExpSteuLinks,
-      existingPmos,
-      validSclAgaLinks,
     };
   }
 
-  private async loadAnalyseReferences(fctAssainissement: FctAssainissement): Promise<AnalyseReferenceData> {
+  private loadMasaData(fctAssainissement: FctAssainissement, steuCdas: string[], intervenantRfas: string[]) {
+    const references = Promise.all([
+      this.masaProvider.findSteuBatchBySandreCdas(steuCdas),
+      this.masaProvider.findItvBatchByRfas(intervenantRfas),
+      this.masaProvider.checkPmoExistenceBatch(this.extractPmoQueries(fctAssainissement)),
+      this.masaProvider.checkSclAgglomerationLinksBatch(this.extractSclLinks(fctAssainissement)),
+    ]).then(([steus, itvs, existingPmos, validSclAgaLinks]) => ({ steus, itvs, existingPmos, validSclAgaLinks }));
+
+    const exploitantLinks = references.then(({ steus, itvs }) =>
+      this.masaProvider.checkExpSteuLinksBatch(this.extractSteuItvLinks(fctAssainissement, steus, itvs, 'exploitant')),
+    );
+    return { references, exploitantLinks };
+  }
+
+  private collectTlrefOccurrences(
+    { ouvrages, systemesCollecte }: FctAssainissement,
+    rejets: NonNullable<FctAssainissement['ouvrages'][number]['valeurCaracteristiqueRejets']>,
+  ) {
+    const conformites: string[] = [];
+    const accreditations: string[] = [];
+    for (const ouvrage of [...ouvrages, ...systemesCollecte]) {
+      for (const pmo of ouvrage.pointMesure) {
+        for (const prelevement of pmo.prelevement) {
+          if (prelevement.accrePrlvt) {
+            accreditations.push(prelevement.accrePrlvt);
+          }
+        }
+      }
+    }
+    for (const scl of systemesCollecte) {
+      for (const pmo of scl.pointMesure) {
+        for (const prelevement of pmo.prelevement) {
+          if (prelevement.conformitePrlvt) {
+            conformites.push(prelevement.conformitePrlvt);
+          }
+        }
+      }
+    }
+
+    return {
+      LREF_61: rejets.map((rejet) => rejet.periodeCalcul).filter(Boolean),
+      LREF_15: rejets.map(({ destination }) => destination.typeOuvrageAval).filter(Boolean),
+      LREF_46: ouvrages
+        .flatMap((ouvrage) => ouvrage.evenOuvragesAssainissement ?? [])
+        .map((evenement) => evenement.typeEvenOuvrageAssainissement)
+        .filter(Boolean),
+      LREF_01: ouvrages.map((ouvrage) => ouvrage.typeOuvrageDepollution).filter(Boolean),
+      LREF_09: ouvrages.map((ouvrage) => ouvrage.natureSystTraitementEauxUsees).filter(Boolean),
+      LREF_92: conformites,
+      LREF_44: accreditations,
+    };
+  }
+
+  private async loadReferences(
+    fctAssainissement: FctAssainissement,
+    tlrefOccurrences: Record<string, (string | undefined)[]>,
+  ) {
     const analyses = fctAssainissement.ouvrages.flatMap((ouvrage) =>
       ouvrage.pointMesure.flatMap((pmo) => pmo.prelevement.flatMap((prelevement) => prelevement.analyse)),
     );
@@ -109,8 +169,17 @@ export class ControleV1DataFetcherService {
       return [...codes];
     };
 
-    const tlrefCodes = analyseTlrefLists.flatMap(([field, trlRfa]) =>
-      distinctCodes(field).map((tlrefEltCda) => ({ trlRfa, tlrefEltCda })),
+    const codesByList = new Map(
+      Object.entries(tlrefOccurrences).map(([list, codes]) => [
+        list,
+        new Set(codes.filter((code): code is string => !!code)),
+      ]),
+    );
+    for (const [field, list] of analyseTlrefLists) {
+      codesByList.set(list, new Set([...(codesByList.get(list) ?? []), ...distinctCodes(field)]));
+    }
+    const tlrefCodes = [...codesByList].flatMap(([trlRfa, codes]) =>
+      [...codes].map((tlrefEltCda) => ({ trlRfa, tlrefEltCda })),
     );
     const [tlrefs, fractions, parametres, unites] = await Promise.all([
       this.roseauGateway.findExistingTlrefCodes(tlrefCodes),
@@ -119,26 +188,20 @@ export class ControleV1DataFetcherService {
       this.lanceleauGateway.findExistingUrfRfas(distinctCodes('cdUniteMesure')),
     ]);
 
+    const existingTlrefs = new Map<string, Set<string>>([...codesByList.keys()].map((list) => [list, new Set()]));
+    for (const { trlRfa, tlrefEltCda } of tlrefs) {
+      existingTlrefs.get(trlRfa)?.add(tlrefEltCda);
+    }
     const references = new Map<AnalyseReferenceField, Set<string>>([
       ['cdFractionAnalysee', fractions],
       ['cdParametre', parametres],
       ['cdUniteMesure', unites],
     ]);
     for (const [field, list] of analyseTlrefLists) {
-      references.set(
-        field,
-        new Set(tlrefs.filter(({ trlRfa }) => trlRfa === list).map(({ tlrefEltCda }) => tlrefEltCda)),
-      );
+      references.set(field, existingTlrefs.get(list) ?? new Set());
     }
-    return { analyses, references };
-  }
-
-  private extractSteuCdas(fctAssainissement: FctAssainissement): string[] {
-    return fctAssainissement.ouvrages.map((o) => o.cdOuvrageDepollution).filter((cda): cda is string => !!cda);
-  }
-
-  private extractExploitantRfas(fctAssainissement: FctAssainissement): string[] {
-    return fctAssainissement.ouvrages.map((o) => o.exploitant?.cdIntervenant).filter((rfa): rfa is string => !!rfa);
+    const analyseData: AnalyseReferenceData = { analyses, references };
+    return { analyseData, existingTlrefs };
   }
 
   private extractPmoQueries(
@@ -166,18 +229,22 @@ export class ControleV1DataFetcherService {
     });
   }
 
-  private extractExpLinks(
+  private extractSteuItvLinks(
     fctAssainissement: FctAssainissement,
     steus: SteuCdnBySandreCda[],
     itvs: ItvCdnByRfa[],
+    role: 'maitreOuvrage' | 'exploitant',
   ): { steuCdn: number; itvCdn: number }[] {
-    return fctAssainissement.ouvrages.flatMap((ouvrage) => {
+    const links = new Map<string, { steuCdn: number; itvCdn: number }>();
+    for (const ouvrage of fctAssainissement.ouvrages) {
       const steu = steus.find((s) => s.ouvrageDepollutionCode === ouvrage.cdOuvrageDepollution);
-      const itv = itvs.find((i) => i.intervenantSiret === ouvrage.exploitant?.cdIntervenant);
-      if (!steu || !itv) {
-        return [];
+      const itv = itvs.find((i) => i.intervenantSiret === ouvrage[role]?.cdIntervenant);
+      if (steu && itv) {
+        const { ouvrageDepollutionId: steuCdn } = steu;
+        const { intervenantId: itvCdn } = itv;
+        links.set(`${steuCdn}:${itvCdn}`, { steuCdn, itvCdn });
       }
-      return [{ steuCdn: steu.ouvrageDepollutionId, itvCdn: itv.intervenantId }];
-    });
+    }
+    return [...links.values()];
   }
 }
