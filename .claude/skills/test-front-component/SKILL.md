@@ -11,7 +11,7 @@ This skill provides instructions and best practices for testing React components
 
 - **Testing Framework**: Vitest
 - **Component Testing**: `@testing-library/react`
-- **User Interactions**: `@testing-library/user-event` (preferred) or `fireEvent`
+- **User Interactions**: `fireEvent` from `@testing-library/react`
 - **Matchers**: `@testing-library/jest-dom/vitest`
 - **Environment**: jsdom
 
@@ -24,14 +24,13 @@ Structure tests using Arrange-Act-Assert:
 ```typescript
 it('loads and displays greeting', async () => {
   // ARRANGE - setup the component
-  const user = userEvent.setup();
   render(<MyComponent prop="value" />);
 
   // ACT - perform user interactions
-  await user.click(screen.getByRole('button', { name: /submit/i }));
+  fireEvent.click(screen.getByRole('button', { name: /submit/i }));
 
   // ASSERT - verify the expected outcome
-  expect(screen.getByRole('heading')).toHaveTextContent('Success');
+  expect(await screen.findByRole('heading', { name: 'Success' })).toBeInTheDocument();
 });
 ```
 
@@ -97,40 +96,18 @@ Use queries in this priority order to write accessible tests:
 
 ### 4. User Interactions
 
-**Prefer `userEvent` over `fireEvent`:**
-
-`userEvent` simulates realistic user behavior with proper event sequences, whereas `fireEvent` only dispatches single DOM events.
+Use `fireEvent` with accessible queries and assert the resulting behavior. Use `findBy*` when the UI updates asynchronously after the event.
 
 ```typescript
-import userEvent from '@testing-library/user-event';
+import { fireEvent, render, screen } from '@testing-library/react';
 
-it('should handle user input', async () => {
-  const user = userEvent.setup();
+it('submits the entered email', async () => {
   render(<Form />);
 
-  // Type in an input field
-  await user.type(screen.getByLabelText('Email'), 'test@example.com');
-
-  // Click a button
-  await user.click(screen.getByRole('button', { name: /submit/i }));
-
-  // Select from dropdown
-  await user.selectOptions(screen.getByRole('combobox'), 'option1');
-
-  // Keyboard interactions
-  await user.keyboard('{Enter}');
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'test@example.com' } });
+  fireEvent.click(screen.getByRole('button', { name: /submit/i }));
+  expect(await screen.findByText('Email sent')).toBeInTheDocument();
 });
-```
-
-**Use `fireEvent` only when:**
-- `userEvent` doesn't support the specific interaction
-- Testing specific low-level DOM events
-
-```typescript
-import { fireEvent } from '@testing-library/react';
-
-// fireEvent for specific cases
-fireEvent.scroll(container, { target: { scrollY: 100 } });
 ```
 
 ### 5. Scoping with `within`
@@ -178,16 +155,15 @@ const expectStatCardCount = (label: string, count: string) => {
 
 ## File Organization
 
-- Place test files alongside the component: `MyComponent.spec.tsx`
-- Every component in `apps/front/src/components` **MUST** have a corresponding `.spec.tsx` file
+- Place direct component tests alongside the component: `MyComponent.spec.tsx`
+- Extend a page or feature spec when it already exercises the behavior. Add a direct spec when the behavior needs focused coverage.
 - Use `describe` blocks to group related tests
 - Use `it` for individual test cases with descriptive names
 
 ## Template
 
 ```tsx
-import { render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MyComponent } from './MyComponent';
 
@@ -217,11 +193,10 @@ describe('MyComponent', () => {
     expect(getSubmitButton()).toBeEnabled();
   });
 
-  it('calls onSubmit when form is submitted', async () => {
-    const user = userEvent.setup();
+  it('calls onSubmit when form is submitted', () => {
     render(<MyComponent {...defaultProps} data={['item1']} />);
 
-    await user.click(getSubmitButton());
+    fireEvent.click(getSubmitButton());
 
     expect(defaultProps.onSubmit).toHaveBeenCalledTimes(1);
   });
@@ -233,13 +208,12 @@ describe('MyComponent', () => {
   });
 
   it('shows error message when validation fails', async () => {
-    const user = userEvent.setup();
     render(<MyComponent {...defaultProps} data={['item1']} />);
 
     // Leave required field empty and submit
-    await user.click(getSubmitButton());
+    fireEvent.click(getSubmitButton());
 
-    expect(screen.getByRole('alert')).toHaveTextContent(/champ requis/i);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/champ requis/i);
   });
 
   describe('with async data', () => {
@@ -302,7 +276,7 @@ screen.getByRole('alert');
 
 // Accordion - click the button to expand
 const accordionButton = screen.getByRole('button', { name: /voir les détails/i });
-await user.click(accordionButton);
+fireEvent.click(accordionButton);
 expect(screen.getByText('Contenu détaillé')).toBeVisible();
 
 // Modal/Dialog
@@ -314,26 +288,26 @@ screen.getByRole('link', { name: /accueil/i });
 
 ## Running Tests
 
+Run from the repository root.
+
 ```bash
 # Run all frontend tests
-npm run test --workspace=apps/front
+pnpm --filter front test
 
 # Run tests in watch mode
-npm run test -- --watch --workspace=apps/front
+pnpm --filter front test:watch
 
 # Run specific test file
-npm run test -- ControleGroup.spec.tsx --workspace=apps/front
-
-# Run with coverage
-npm run test -- --coverage --workspace=apps/front
+pnpm --filter front exec vitest run ControleGroup.spec.tsx
 ```
+
+For a focused run, pass the filename directly. In this workspace, `test -- <file>` can run the entire suite.
 
 ## Common Pitfalls
 
 1. **Don't use container queries unless necessary** - Prefer `screen` queries for better test readability
 2. **Don't use `data-testid` as first choice** - Use accessible queries first (role, label, text)
-3. **Always await `userEvent` methods** - They return Promises
-4. **Use `findBy*` for async content** - Not `getBy*` with `waitFor`
-5. **Reset mocks between tests** - Use `vi.clearAllMocks()` in `beforeEach`
-6. **Don't test implementation details** - Test behavior from the user's perspective
-7. **Avoid regex in class assertions** - Use `toHaveClass('fr-btn', 'fr-btn--primary')` not regex matching
+3. **Use `findBy*` for async content** - It waits for the UI to update
+4. **Clear mock call history between tests** - Use `vi.clearAllMocks()` in `beforeEach`
+5. **Don't test implementation details** - Test behavior from the user's perspective
+6. **Avoid regex in class assertions** - Use `toHaveClass('fr-btn', 'fr-btn--primary')` not regex matching

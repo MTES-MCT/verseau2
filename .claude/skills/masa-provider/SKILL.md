@@ -5,33 +5,29 @@ description: Creates new functionalities that fetch reference data via MasaProvi
 
 # MasaProvider Skill
 
-Use `MasaProvider` for **all new code** that needs reference **live data** (STEU, ITV, PMO, SCL, droits, auth...). Never inject `LanceleauGateway` or `RoseauGateway` directly in domain services.
+Use `MasaProvider` for new reads of live reference data (STEU, ITV, PMO, SCL, droits, auth). Some existing control code, including `ControleV1Service` and `ControleMetierV2Service`, still injects referential gateways directly. Route new reads through the facade.
 
 ## Why MasaProvider Exists
 
-`MasaProvider` is an **anti-corruption layer / facade** that centralizes every call to reference data currently stored in the `lanceleau.*` and `roseau.*` PostgreSQL schemas.
+`MasaProvider` is the data-access facade for reference data stored in the `lanceleau.*` and `roseau.*` PostgreSQL schemas.
 
-Some methods of these two databases will be **replaced by a MASA REST API** in the near future. When that happens, only `MasaProvider` internals need to change -- every consumer stays untouched.
+The facade gives callers a stable contract for lookups that may move to the MASA REST API.
 
 ```
 ┌──────────────────┐      ┌──────────────────┐      ┌─────────────────────┐
 │  Domain Service  │─────>│   MasaProvider    │─────>│ Roseau / Lanceleau  │
-│  (your code)     │      │   (facade)        │      │ (will become HTTP)  │
+│  (your code)     │      │   (facade)        │      │    data adapters    │
 └──────────────────┘      └──────────────────┘      └─────────────────────┘
-                               ▲
-                               │  Only this layer changes
-                               │  when MASA REST API ships
 ```
 
-### Rules
+### Rules for New Reference Reads
 
-| DO                                                                     | DON'T                                                                            |
-| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Inject `MasaProvider` in domain services                               | Inject `RoseauGateway` or `LanceleauGateway` in domain services                  |
-| Import from `@masa/masa.provider`                                      | Import from `@referentiel/roseau/*` or `@referentiel/lanceleau/*` in domain code |
-| Add new methods to `MasaProvider` when you need new data               | Query roseau/lanceleau repositories directly                                     |
-| Keep MasaProvider methods as **pure pass-through** (no business logic) | Add mapping, filtering, or business rules inside MasaProvider                    |
-| Define return types in `@masa/masa.dto.ts`                             | Re-use entity types from `@referentiel/` in domain code                          |
+- Inject `MasaProvider` via `@masa/masa.provider` in domain services.
+- Reuse a facade method when possible; add one when you need a new query.
+- Keep domain rules and feature-specific authorization in the service.
+- Define facade return types in `@masa/masa.dto.ts` so callers do not depend on database entities.
+
+Many facade methods delegate directly. The provider also adapts reference rows to facade DTOs and caches and deduplicates some reads, such as `findVSteuSclItvByItvRfa`.
 
 ## Architecture Overview
 
@@ -47,8 +43,15 @@ apps/back/src/
       lanceleau.gateway.ts           # Interface + Symbol (port)
       lanceleau.repository.ts        # TypeORM implementation (adapter)
     roseau/                          # Roseau schema (technical/infra data)
-      roseau.gateway.ts              # Interface + Symbol (port)
-      roseau.repository.ts           # TypeORM implementation (adapter)
+      roseau.gateway.ts              # Shared lookup port
+      roseau.repository.ts           # Shared lookup adapter
+      # Dedicated pairs (each has .gateway.ts and .repository.ts):
+      roseauBilan.*
+      roseauConformite.*
+      roseauEvenement.*
+      roseauTransmission.*
+      roseauMesureDeposee.*
+      roseauReferentielPointMesure.*
     referentiel.module.ts            # Registers gateway providers
 ```
 
@@ -91,10 +94,12 @@ No `@Inject()` decorator is needed -- `MasaProvider` is a concrete class, not a 
 
 If `MasaProvider` doesn't expose the data you need yet:
 
-1. **Add the method to the appropriate gateway** (`LanceleauGateway` or `RoseauGateway` interface)
-2. **Implement it in the corresponding repository** (`LanceleauRepository` or `RoseauRepository`)
-3. **Create a DTO** in `apps/back/src/masa/masa.dto.ts` for the return type
-4. **Add a pass-through method** in `MasaProvider`:
+1. **Choose the gateway**: use `LanceleauGateway` for Lanceleau data, the shared `RoseauGateway` for cross-domain Roseau lookups, or the dedicated Roseau pair for a domain-specific query.
+2. **Implement the query** in the corresponding repository.
+3. **Define the input and result types** in `apps/back/src/masa/masa.dto.ts` as needed.
+4. **Add a delegating method** in `MasaProvider`. For a new pair, bind and export the token in `ReferentielModule` and inject it into `MasaProvider`. Follow `RoseauConformiteGateway` for the wiring.
+
+Example for a shared Roseau lookup:
 
 ```typescript
 // 1. Gateway interface (e.g., roseau.gateway.ts)
@@ -130,7 +135,7 @@ async findMyNewData(param: string): Promise<MyNewDto[]> {
 
 ## Real-World Example
 
-From `controleV1DataFetcher.service.ts` -- batch-loads all reference data needed for file validation:
+The `load()` method in `apps/back/src/dossier/controle/isov1/controleV1DataFetcher.service.ts` batch-loads reference data for several V1 controls. The input extraction helpers are defined in that service.
 
 ```typescript
 import { MasaProvider } from '@masa/masa.provider';
@@ -149,7 +154,9 @@ export class ControleV1DataFetcherService {
       this.masaProvider.findItvBatchByRfas(exploitantRfas),
     ]);
 
-    // Second wave depends on first results
+    // The exploitant links need the STEU and ITV IDs from the first queries.
+    const pmoQueries = this.extractPmoQueries(fctAssainissement);
+    const sclLinks = this.extractSclLinks(fctAssainissement);
     const expLinks = this.extractExpLinks(fctAssainissement, steus, itvs);
     const [existingPmos, validSclAgaLinks, validExpSteuLinks] = await Promise.all([
       this.masaProvider.checkPmoExistenceBatch(pmoQueries),
@@ -181,16 +188,15 @@ const module = await Test.createTestingModule({
 ## Checklist
 
 1. Import `MasaModule` in your feature module
-2. Inject `MasaProvider` (not gateways) in your service constructor
-3. Use existing methods from the table above, or add new pass-through methods
+2. Inject `MasaProvider` in your service constructor for new reference reads
+3. Check `apps/back/src/masa/masa.provider.ts` for an existing method before extending the appropriate adapter
 4. New DTOs go in `@masa/masa.dto.ts`
-5. New pass-through methods include the `TODO: Remplacer par appel ... API MASA` comment
-6. No business logic in `MasaProvider` -- only in your domain service
-7. Run `npm run lint --workspace=apps/back`
+5. Add a MASA replacement TODO when the lookup is intended to move to that API
+6. Keep business rules in the domain service
+7. Check changed files without applying fixes using `pnpm --filter back exec eslint <backend-files>` from the repository root. Pass paths relative to `apps/back/`.
 
 ## Anti-Patterns
 
-- **Injecting `RoseauGateway` or `LanceleauGateway` in domain services** -- breaks the migration strategy. When MASA API ships, you'd have to update every consumer instead of just `MasaProvider`.
-- **Adding business logic to `MasaProvider`** -- it must remain a pure data-access facade. Put logic in your domain service.
-- **Using entity types from `@referentiel/` in domain code** -- use DTOs from `@masa/masa.dto.ts` instead. Entities are implementation details that will disappear.
-- **Creating new gateways for MASA data** -- funnel everything through `MasaProvider`.
+- **Bypassing `MasaProvider` for new reference reads** -- keep shared and dedicated gateways behind the facade so a source change does not require updating every consumer.
+- **Adding business logic to `MasaProvider`** -- put domain rules in the domain service.
+- **Exposing persistence entities in new reference-data contracts** -- use DTOs from `@masa/masa.dto` instead.

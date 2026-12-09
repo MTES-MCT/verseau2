@@ -104,7 +104,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24.x
+          node-version: 26.15.0
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
@@ -183,7 +183,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24.x
+          node-version: 26.15.0
           cache: pnpm
 
       - name: Install Cypress Linux dependencies

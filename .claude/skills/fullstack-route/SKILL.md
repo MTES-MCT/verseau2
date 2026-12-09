@@ -18,7 +18,7 @@ apps/front/src/hooks/use<Feature>.ts              -- TanStack Query hook
 
 ## 1. Route Definition
 
-File: `packages/dossier/src/routes/<domain>.routes.ts`. Re-export from `packages/dossier/src/index.ts`. Rebuild: `npm run build --workspace=packages/dossier`.
+File: `packages/dossier/src/routes/<domain>.routes.ts`. Re-export from `packages/dossier/src/index.ts`. From the repository root, rebuild with `pnpm --filter @lib/dossier build`.
 
 ```typescript
 import { z } from 'zod';
@@ -50,15 +50,22 @@ export const createItem = {
 
 - Return type: `RouteResponse<typeof route>` (never duplicate types)
 - Validation: `@Query(new ZodValidationPipe(route['query']))` or `@Body(new ZodValidationPipe(route['body']))`
-- All controllers MUST use `@UseGuards(...)`
+- Apply the appropriate guards at class or handler level. Use `@UseOrGuards(...)` when either of two independently sufficient guards may grant access, as in `ControleController`. Existing exceptions are listed in `apps/back/test/architecture/Architecture.spec.ts`.
 
 ```typescript
-import type { RouteQuery, RouteResponse, RouteBody } from '@lib/dossier';
+import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import type { RouteResponse, RouteBody } from '@lib/dossier';
 import { listItems, createItem } from '@lib/dossier';
+import { MeGuard } from '@authentication/me.guard';
 import { ZodValidationPipe } from '@shared/schema/zodValidation.pipe';
+import { MyDomainService } from './myDomain.service';
 
+// Example for endpoints that require authentication; add access guards as needed.
+@UseGuards(MeGuard)
 @Controller('my-domain')
 export class MyDomainController {
+  constructor(private readonly myService: MyDomainService) {}
+
   @Get()
   async list(): Promise<RouteResponse<typeof listItems>> {
     return this.myService.findAll();
@@ -122,11 +129,11 @@ For binary downloads, use `useState` instead of TanStack Query (see `useRapportA
 ## Checklist
 
 1. Define route in `packages/dossier/src/routes/` + re-export from `index.ts`
-2. Build shared package: `npm run build --workspace=packages/dossier`
-3. Implement controller with route types
+2. Build shared package: `pnpm --filter @lib/dossier build`
+3. Implement controller with route types and the appropriate guards
 4. Create API service function in `apps/front/src/api/`
 5. Create hook in `apps/front/src/hooks/`
-6. Lint: `npm run lint --workspace=apps/back && npm run lint --workspace=apps/front`
+6. Check changed files with `pnpm --filter back exec eslint <backend-files>` and `pnpm --filter front exec eslint <frontend-files>`. Pass paths relative to each workspace. The backend `lint` script applies fixes.
 
 ## Anti-Patterns
 

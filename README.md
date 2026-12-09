@@ -58,8 +58,8 @@ Le projet est organisé en monorepo avec les composants suivants :
 
 ## Prérequis
 
-- Node.js (version 24.15 minimum)
-- pnpm (version 12+)
+- Node.js 26.15.0 ou une version 26.x plus récente
+- pnpm 12.28.0
 - Docker et Docker Compose (pour l'environnement local)
 - PostgreSQL (via Docker)
 - Stockage S3 compatible (AWS S3, Outscale, ou mock local)

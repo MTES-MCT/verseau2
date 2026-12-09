@@ -17,7 +17,7 @@ services:
     networks:
       - verseau2-network
   pg-boss-dashboard:
-    image: node:24
+    image: node:26
     container_name: verseau2-pg-boss-dashboard
     restart: unless-stopped
     working_dir: /app

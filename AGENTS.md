@@ -2,7 +2,7 @@
 
 ## Quick Context
 
-Application de depots de fichiers et de tableaux de bord d'autosurveillance des eaux usees. Monorepo TypeScript: NestJS 12 backend (dual-process: HTTP server + async worker) + React 19 frontend (Vite, DSFR). PostgreSQL, pg-boss queues, S3 storage, SFTP/FTP export.
+Application de dépôts de fichiers et de tableaux de bord d’autosurveillance des eaux usées. Monorepo TypeScript: NestJS 12 backend (HTTP API + async worker) and React 19 frontend (Vite, DSFR). PostgreSQL, pg-boss queues, S3 storage, SFTP/FTP export.
 
 ## Commands
 
@@ -37,7 +37,7 @@ pnpm exec concurrently "pnpm dev:back" "pnpm --filter front dev --port 5180 --st
 
 ## Memory System
 
-This project uses a 2-layer memory structure in `.agent-memory/`.
+This project uses two memory layers in `.agent-memory/`. Open the relevant files on demand.
 
 ### Layer 1: Static Identity (read mostly)
 
@@ -60,12 +60,12 @@ _Grows over time but should stay concise and reusable._
 ### Start of session
 
 1. Load only the Layer 1 files relevant to the task.
-2. Read the lesson index, then only the topic files needed for the task; skip lesson loading when nothing matches. Do not load the entire memory directory.
+2. Read `.agent-memory/lessons-learned.md`, then only the relevant topics or sections. Skip topic files when nothing matches.
 
 ### End of session
 
-1. Add reusable insights to the relevant `.agent-memory/lessons/<topic>.md`, reading it before editing. Prefer existing broad macro-topics; keep specific subjects as lesson headings inside topic files directly in `lessons/`, without subfolders. Keep each lesson section to 1–3 sentences and each topic file under roughly 100 lines.
-2. Maintain links and one-line selection cues in `lessons-learned.md` when topics are added, renamed, removed, or change scope. Keep it an index, not a session log or a collection of full lessons.
+1. Add reusable findings to the relevant `.agent-memory/lessons/<topic>.md`, reading the matching sections before editing. Reuse broad topics; keep specific subjects as lesson headings, with 1–3 sentences per lesson and roughly 100 lines per topic. Label feature-branch or environment-specific observations.
+2. Maintain links and one-line selection cues in `.agent-memory/lessons-learned.md` when topics are added, renamed, removed, or change scope.
 3. Update affected Layer 1 references when verified code or configuration changes make them stale.
 
 ## Critical Rules
