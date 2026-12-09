@@ -12,7 +12,6 @@ dotenv.config({
 // Set environment before importing modules
 process.env.USE_SANDRE_MOCK = 'true';
 process.env.OIDC_MOCK = 'true';
-process.env.S3_PROVIDER = 'mock';
 process.env.SFTP_PROVIDER = 'mock';
 process.env.SANDRE_POLL_INTERVAL_SECONDS = '0';
 
@@ -39,6 +38,7 @@ import { MasaWebhookStatus } from '@dossier/masa/masa.model';
 import { MasaService } from '@dossier/masa/masa.service';
 import { QueueGateway, PGBOSS, QueueName, Queue, RapportDestinataire } from '@infra/queue/queue';
 import { S3 } from '@infra/s3/s3';
+import { S3_CLIENT } from '@infra/s3/s3.service';
 import { AgentVerseauClient } from '@infra/agentVerseauClient/agentVerseauClient';
 import { NotificationGateway } from '@notification/notification.gateway';
 import { SandreService } from '@dossier/controle/technique/sandre/sandre.service';
@@ -203,6 +203,8 @@ describe('Dossier E2E - Real Queue Processing', () => {
     })
       .overrideProvider(AntivirusGateway)
       .useClass(MockAntivirusGateway)
+      .overrideProvider(S3_CLIENT)
+      .useValue({})
       .overrideProvider(S3)
       .useValue(s3Mock)
       .overrideProvider(AgentVerseauClient)
