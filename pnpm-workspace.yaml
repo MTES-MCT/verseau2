@@ -8,6 +8,9 @@ catalog:
 
 # Require all package releases to age for five days before they are eligible.
 minimumReleaseAge: 7200
+minimumReleaseAgeExclude:
+  # CVE-2026-145492 fix; remove after 2026-12-13 05:23 UTC.
+  - 'form-data@4.0.7'
 
 allowBuilds:
   '@badeball/cypress-cucumber-preprocessor': false
