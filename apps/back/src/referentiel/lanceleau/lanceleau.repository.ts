@@ -73,6 +73,24 @@ export class LanceleauRepository implements LanceleauGateway {
     return this.supRepository.findOne({ where: { supRfa } });
   }
 
+  async findExistingSupRfas(rfas: string[]): Promise<Set<string>> {
+    if (rfas.length === 0) {
+      return new Set();
+    }
+
+    // ANY infère le type de sup_rfa. L'ordinalité conserve le code exact du fichier.
+    const rows = await this.supRepository.query<{ position: number }[]>(
+      `WITH matching AS (
+         SELECT sup_rfa FROM lanceleau.sup WHERE sup_rfa = ANY($1)
+       )
+       SELECT codes.position::int AS position
+       FROM unnest($1) WITH ORDINALITY AS codes(rfa, position)
+       WHERE EXISTS (SELECT 1 FROM matching WHERE matching.sup_rfa = codes.rfa)`,
+      [rfas],
+    );
+    return new Set(rows.map(({ position }) => rfas[position - 1]));
+  }
+
   async findFanByRfa(fanRfa: string): Promise<FanEntity | null> {
     return this.fanRepository.findOne({ where: { fanRfa } });
   }

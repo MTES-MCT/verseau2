@@ -61,7 +61,7 @@ export class ControleMetierV2Service {
       allowedCdSupport: ['3', '4', '5'],
     });
 
-    const { cmas, productionsBoueZero } = await this.preloadMasaData(xmlObj);
+    const { cmas, productionsBoueZero, capacitesNominales } = await this.preloadMasaData(xmlObj);
 
     const [standardControls, pfasControls] = await Promise.all([
       Promise.all([
@@ -69,7 +69,7 @@ export class ControleMetierV2Service {
         Promise.resolve(this.verifyDbo5Range(dataWithLocGlobalePointMesureA3AndCdSupport3)),
         Promise.resolve(this.verifyDcoGreaterThanDbo5(dataWithLocGlobalePointMesureA3AndCdSupport3)),
         Promise.resolve(this.verifyPhRange(dataWithLocGlobalePointMesureA4AndCdSupport3)),
-        this.verifyVolumeA3A4VsCapaciteEH(xmlObj),
+        this.verifyVolumeA3A4VsCapaciteEH(xmlObj, capacitesNominales),
         Promise.resolve(this.verifyCmaComparisonForDcoDbo5(xmlObj, cmas)),
         this.verifyChargeEntranteVsTranche(xmlObj),
         Promise.resolve(this.verifyProductionBoue(xmlObj, productionsBoueZero)),
@@ -77,10 +77,10 @@ export class ControleMetierV2Service {
         Promise.resolve(this.verifyPluviometrieRange(dataWithLocGlobalePointMesureA1R1AndCdSupport3)),
         Promise.resolve(this.verifyVolumesNegatifs(xmlObj)),
         Promise.resolve(this.verifyConcentrationsNegativesOuNulles(dataWithLocGlobalePointMesureSAAndCdSupprt345)),
-        this.verifyChargePollutionVsCapaciteNominale(xmlObj),
+        this.verifyChargePollutionVsCapaciteNominale(xmlObj, capacitesNominales),
         Promise.resolve(this.verifyDebitA3A4SameDate(xmlObj)),
       ]),
-      this.controleMetierV2Pfas.verifyPfasControls(xmlObj),
+      this.controleMetierV2Pfas.verifyPfasControls(xmlObj, capacitesNominales),
     ]);
 
     const tousControles = [
@@ -100,6 +100,7 @@ export class ControleMetierV2Service {
   private async preloadMasaData(xmlObj: FctAssainissement): Promise<{
     cmas: CmaBySandreCdaAndParam[];
     productionsBoueZero: ProductionBoueZero[];
+    capacitesNominales: CapaciteNominaleBySandreCda[];
   }> {
     const dateDebutReference = xmlObj.scenario?.dateDebutReference;
     const currentYear = dateDebutReference ? parseInt(dateDebutReference.substring(0, 4), 10) : NaN;
@@ -118,9 +119,20 @@ export class ControleMetierV2Service {
       ? this.masaProvider.findProductionBoueZeroBatch(allSteuCdas, currentYear)
       : Promise.resolve([] as ProductionBoueZero[]);
 
-    const [cmas, productionsBoueZero] = await Promise.all([cmasPromise, productionsBoueZeroPromise]);
+    const [cmas, productionsBoueZero, capacitesNominales] = await Promise.all([
+      cmasPromise,
+      productionsBoueZeroPromise,
+      this.loadCapacitesNominales(allSteuCdas, currentYear),
+    ]);
 
-    return { cmas, productionsBoueZero };
+    return { cmas, productionsBoueZero, capacitesNominales };
+  }
+
+  private loadCapacitesNominales(steuCdas: string[], year: number): Promise<CapaciteNominaleBySandreCda[]> {
+    if (steuCdas.length === 0 || isNaN(year)) {
+      return Promise.resolve([]);
+    }
+    return this.roseauGateway.findCapaciteNominaleBatch([...new Set(steuCdas)], year);
   }
 
   // CTL041: Analyse des concentrations en DCO hors fourchette (300 < DCO < 1700)
@@ -357,6 +369,7 @@ export class ControleMetierV2Service {
   // CTL051: Vérification que les volumes A3/A4 sont cohérents avec la capacité nominale en EH
   async verifyVolumeA3A4VsCapaciteEH(
     fctAssainissement: FctAssainissement,
+    preloadedCapacities?: CapaciteNominaleBySandreCda[],
   ): Promise<ControleIndividuelWithoutSuccess | null> {
     const errors: ControleError[] = [];
     let isApplicable = false;
@@ -381,6 +394,12 @@ export class ControleMetierV2Service {
       return { name: ControleName.CTL051, errors };
     }
 
+    const capacities =
+      preloadedCapacities ??
+      (await this.loadCapacitesNominales(
+        fctAssainissement.ouvrages.map((ouvrage) => ouvrage.cdOuvrageDepollution).filter(Boolean),
+        year,
+      ));
     const volumeParamCode = String(CodeParametre.Volume);
 
     for (const ouvrage of fctAssainissement.ouvrages) {
@@ -389,10 +408,8 @@ export class ControleMetierV2Service {
         continue;
       }
 
-      // Récupérer la capacité nominale en EH depuis Roseau
-      const capaciteEH = await this.roseauGateway.findCapaciteNominaleBySteuSandreAndYear(cdOuvrageDepollution, year);
-
-      if (capaciteEH === null || capaciteEH <= 2000) {
+      const capaciteEH = findCapaciteNominale(capacities, cdOuvrageDepollution);
+      if (capaciteEH === undefined || capaciteEH <= 2000) {
         continue;
       }
 
@@ -837,6 +854,7 @@ export class ControleMetierV2Service {
   // Charge EH = (Volume_A3 × DBO5_A3) / 60
   async verifyChargePollutionVsCapaciteNominale(
     fctAssainissement: FctAssainissement,
+    preloadedCapacities?: CapaciteNominaleBySandreCda[],
   ): Promise<ControleIndividuelWithoutSuccess | null> {
     const errors: ControleError[] = [];
     let isApplicable = false;
@@ -851,11 +869,12 @@ export class ControleMetierV2Service {
       return null;
     }
 
-    const allSteuCdas = fctAssainissement.ouvrages
-      .map((o) => o.cdOuvrageDepollution)
-      .filter((cda): cda is string => !!cda);
-
-    const capacitesNominales = await this.masaProvider.findCapaciteNominaleBatch(allSteuCdas, year);
+    const capacitesNominales =
+      preloadedCapacities ??
+      (await this.masaProvider.findCapaciteNominaleBatch(
+        fctAssainissement.ouvrages.map((ouvrage) => ouvrage.cdOuvrageDepollution).filter(Boolean),
+        year,
+      ));
 
     const volumeCode = String(CodeParametre.Volume);
     const dbo5Code = String(CodeParametre.DBO5);

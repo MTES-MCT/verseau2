@@ -17,6 +17,7 @@ export interface LanceleauGateway {
   findItvByRfa(itvRfa: string): Promise<ItvEntity | null>;
   findItvBatchByRfas(rfas: string[]): Promise<ItvCdnByRfa[]>;
   findSupByRfa(supRfa: string): Promise<SupEntity | null>;
+  findExistingSupRfas(rfas: string[]): Promise<Set<string>>;
   findFanByRfa(fanRfa: string): Promise<FanEntity | null>;
   findParByRfa(parRfa: string): Promise<ParEntity | null>;
   findUrfByRfa(urfRfa: string): Promise<UrfEntity | null>;

@@ -33,7 +33,7 @@ export class ControleV1Service {
     fctAssainissement: FctAssainissement,
     manager?: EntityManager,
   ): Promise<ControleModel[]> {
-    const { steus, itvs, validExpSteuLinks, existingPmos, validSclAgaLinks, analyseData } =
+    const { steus, itvs, validExpSteuLinks, existingPmos, validSclAgaLinks, analyseData, existingSupports } =
       await this.controleV1DataFetcher.load(fctAssainissement);
 
     const tousControles = Promise.all([
@@ -41,7 +41,7 @@ export class ControleV1Service {
       this.verifyMoSteuExists(fctAssainissement),
       Promise.resolve(this.verifyExpSteuExists(fctAssainissement, steus, itvs, validExpSteuLinks)),
       Promise.resolve(this.verifyPmoExists(fctAssainissement, existingPmos)),
-      this.verifySupExists(fctAssainissement),
+      Promise.resolve(this.verifySupExists(fctAssainissement, existingSupports)),
       // CTL007: Vérification de l'existence du lieu d'analyse en BdD
       this.verifyAnalyseReference(analyseData, 'inSituAnalyse', ControleName.CTL007, ErrorCode.E2_007),
       // CTL008: Vérification de l'existence du statut de l'analyse en BdD
@@ -50,7 +50,8 @@ export class ControleV1Service {
       this.verifyAnalyseReference(analyseData, 'qualRsAnalyse', ControleName.CTL009, ErrorCode.E2_009),
       // CTL010: Vérification de l'existence de la fraction analysée en BdD
       this.verifyAnalyseReference(analyseData, 'cdFractionAnalysee', ControleName.CTL010, ErrorCode.E2_010),
-      this.verifyMethodeAnalyseExists(fctAssainissement),
+      // CTL011: Vérification de l'existence de la méthode d'analyse en BdD
+      this.verifyAnalyseReference(analyseData, 'cdMethode', ControleName.CTL011, ErrorCode.E2_011),
       // CTL012: Vérification de l'existence du paramètre en BdD
       this.verifyAnalyseReference(analyseData, 'cdParametre', ControleName.CTL012, ErrorCode.E2_012),
       // CTL013: Vérification de l'existence de l'unité du paramètre en BdD
@@ -58,7 +59,8 @@ export class ControleV1Service {
       this.verifyIntervenantExists(fctAssainissement),
       // CTL015: Vérification de l'existence de la finalité de l'analyse en BdD
       this.verifyAnalyseReference(analyseData, 'finalite', ControleName.CTL015, ErrorCode.E2_015),
-      this.verifyAccreAnalyseExists(fctAssainissement),
+      // CTL016: Vérification de l'existence de l'accréditation de l'analyse en BdD
+      this.verifyAnalyseReference(analyseData, 'accreAna', ControleName.CTL016, ErrorCode.E2_016),
       this.verifyPeriodeCalculBouesExists(fctAssainissement),
       this.verifyTypeOuvrageAvalBouesExists(fctAssainissement),
       this.verifyOuvrageAvalBouesExists(fctAssainissement),
@@ -262,21 +264,21 @@ export class ControleV1Service {
   }
 
   // CTL006: Vérification de l'existence du support en BdD
-  async verifySupExists(fctAssainissement: FctAssainissement): Promise<ControleIndividuelWithoutSuccess> {
+  private verifySupExists(
+    fctAssainissement: FctAssainissement,
+    existingSupports: Set<string>,
+  ): ControleIndividuelWithoutSuccess {
     const errors: ControleError[] = [];
 
     for (const ouvrage of fctAssainissement.ouvrages) {
       for (const pmo of ouvrage.pointMesure) {
         for (const prlvt of pmo.prelevement) {
-          if (prlvt.cdSupport) {
-            const sup = await this.lanceleauGateway.findSupByRfa(prlvt.cdSupport);
-            if (!sup) {
-              errors.push({
-                code: ErrorCode.E2_006,
-                params: [prlvt.cdSupport],
-                evenementType: EvenementType.ERREUR,
-              });
-            }
+          if (prlvt.cdSupport && !existingSupports.has(prlvt.cdSupport)) {
+            errors.push({
+              code: ErrorCode.E2_006,
+              params: [prlvt.cdSupport],
+              evenementType: EvenementType.ERREUR,
+            });
           }
         }
       }
@@ -284,35 +286,6 @@ export class ControleV1Service {
 
     return {
       name: ControleName.CTL006,
-      errors: errors,
-    };
-  }
-
-  // CTL011: Vérification de l'existence de la méthode d'analyse en BdD
-  async verifyMethodeAnalyseExists(fctAssainissement: FctAssainissement): Promise<ControleIndividuelWithoutSuccess> {
-    const errors: ControleError[] = [];
-
-    for (const ouvrage of fctAssainissement.ouvrages) {
-      for (const pmo of ouvrage.pointMesure) {
-        for (const prlvt of pmo.prelevement) {
-          for (const analyse of prlvt.analyse) {
-            if (analyse.cdMethode) {
-              const tlref = await this.roseauGateway.findTlrefByRfaAndCda('LREF_45', analyse.cdMethode);
-              if (!tlref) {
-                errors.push({
-                  code: ErrorCode.E2_011,
-                  params: [analyse.cdMethode],
-                  evenementType: EvenementType.ERREUR,
-                });
-              }
-            }
-          }
-        }
-      }
-    }
-
-    return {
-      name: ControleName.CTL011,
       errors: errors,
     };
   }
@@ -349,35 +322,6 @@ export class ControleV1Service {
 
     return {
       name: ControleName.CTL014,
-      errors: errors,
-    };
-  }
-
-  // CTL016: Vérification de l'existence de l'accréditation de l'analyse en BdD
-  async verifyAccreAnalyseExists(fctAssainissement: FctAssainissement): Promise<ControleIndividuelWithoutSuccess> {
-    const errors: ControleError[] = [];
-
-    for (const ouvrage of fctAssainissement.ouvrages) {
-      for (const pmo of ouvrage.pointMesure) {
-        for (const prlvt of pmo.prelevement) {
-          for (const analyse of prlvt.analyse) {
-            if (analyse.accreAna) {
-              const tlref = await this.roseauGateway.findTlrefByRfaAndCda('LREF_44', analyse.accreAna);
-              if (!tlref) {
-                errors.push({
-                  code: ErrorCode.E2_016,
-                  params: [analyse.accreAna],
-                  evenementType: EvenementType.ERREUR,
-                });
-              }
-            }
-          }
-        }
-      }
-    }
-
-    return {
-      name: ControleName.CTL016,
       errors: errors,
     };
   }

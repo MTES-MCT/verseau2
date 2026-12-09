@@ -9,7 +9,9 @@ const analyseTlrefLists = [
   ['inSituAnalyse', 'LREF_43'],
   ['statutRsAnalyse', 'LREF_20'],
   ['qualRsAnalyse', 'LREF_18'],
+  ['cdMethode', 'LREF_45'],
   ['finalite', 'LREF_17'],
+  ['accreAna', 'LREF_44'],
   ['cdRemAnalyse', 'LREF_21'],
 ] as const satisfies readonly [keyof Analyse, string][];
 
@@ -39,12 +41,27 @@ export class ControleV1DataFetcherService {
 
   async load(
     fctAssainissement: FctAssainissement,
-  ): Promise<ControleV1MasaData & { analyseData: AnalyseReferenceData }> {
-    const [masaData, analyseData] = await Promise.all([
+  ): Promise<ControleV1MasaData & { analyseData: AnalyseReferenceData; existingSupports: Set<string> }> {
+    const [masaData, analyseData, existingSupports] = await Promise.all([
       this.loadMasaData(fctAssainissement),
       this.loadAnalyseReferences(fctAssainissement),
+      this.loadSupportReferences(fctAssainissement),
     ]);
-    return { ...masaData, analyseData };
+    return { ...masaData, analyseData, existingSupports };
+  }
+
+  private loadSupportReferences(fctAssainissement: FctAssainissement): Promise<Set<string>> {
+    const codes = new Set<string>();
+    for (const ouvrage of fctAssainissement.ouvrages) {
+      for (const pmo of ouvrage.pointMesure) {
+        for (const { cdSupport } of pmo.prelevement) {
+          if (cdSupport) {
+            codes.add(cdSupport);
+          }
+        }
+      }
+    }
+    return this.lanceleauGateway.findExistingSupRfas([...codes]);
   }
 
   // Préchargement batch des données MASA (CTL002, CTL004, CTL005, CTL023)

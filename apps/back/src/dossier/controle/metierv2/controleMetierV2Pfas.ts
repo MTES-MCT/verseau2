@@ -90,8 +90,11 @@ type PfasControlContext = {
 export class ControleMetierV2Pfas {
   constructor(private readonly masaProvider: MasaProvider) {}
 
-  async verifyPfasControls(fctAssainissement: FctAssainissement): Promise<ControleIndividuelWithoutSuccess[]> {
-    const context = await this.buildPfasControlContext(fctAssainissement);
+  async verifyPfasControls(
+    fctAssainissement: FctAssainissement,
+    preloadedCapacities?: CapaciteNominaleBySandreCda[],
+  ): Promise<ControleIndividuelWithoutSuccess[]> {
+    const context = await this.buildPfasControlContext(fctAssainissement, preloadedCapacities);
     if (context === null) {
       return [];
     }
@@ -111,7 +114,10 @@ export class ControleMetierV2Pfas {
     return controls.filter((control): control is ControleIndividuelWithoutSuccess => control !== null);
   }
 
-  private async buildPfasControlContext(fctAssainissement: FctAssainissement): Promise<PfasControlContext | null> {
+  private async buildPfasControlContext(
+    fctAssainissement: FctAssainissement,
+    preloadedCapacities?: CapaciteNominaleBySandreCda[],
+  ): Promise<PfasControlContext | null> {
     const year = this.extractReferenceYear(fctAssainissement);
     if (year === undefined) {
       return null;
@@ -122,7 +128,7 @@ export class ControleMetierV2Pfas {
       return null;
     }
 
-    const capacities = await this.masaProvider.findCapaciteNominaleBatch(steuCodes, year);
+    const capacities = preloadedCapacities ?? (await this.masaProvider.findCapaciteNominaleBatch(steuCodes, year));
     const eligibleSteuCodes = this.getSteuCodesWithMinimumCapacity(capacities);
     const samplings: PfasSampling[] = [];
 

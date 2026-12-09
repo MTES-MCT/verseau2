@@ -120,13 +120,13 @@ describe('ControleV1Service (e2e)', () => {
     await clearReferentielData(dataSource);
   });
 
-  describe('Préchargement des références des analyses', () => {
+  describe('Préchargement des références des prélèvements et analyses', () => {
     let queries: string[];
 
     beforeEach(() => {
       queries = [];
       jest.spyOn(dataSource.logger, 'logQuery').mockImplementation((query) => {
-        if (/\bFROM\s+"?(?:roseau"?\."?tlref|lanceleau"?\."?(?:fan|par|urf))"?\s/i.test(query)) {
+        if (/\bFROM\s+"?(?:roseau"?\."?tlref|lanceleau"?\."?(?:sup|fan|par|urf))"?\s/i.test(query)) {
           queries.push(query);
         }
       });
@@ -134,11 +134,14 @@ describe('ControleV1Service (e2e)', () => {
 
     afterEach(() => jest.restoreAllMocks());
 
-    it('charge les huit champs en quatre requêtes et conserve chaque erreur dans son ordre', async () => {
+    it('charge les supports et les références des analyses en cinq requêtes et conserve les erreurs dans leur ordre', async () => {
       await seedTlref(dataSource, 1, 'LREF_43', '1');
       await seedTlref(dataSource, 2, 'LREF_18', '1');
       await seedTlref(dataSource, 3, 'LREF_17', '1');
       await seedTlref(dataSource, 4, 'LREF_21', '1');
+      await seedTlref(dataSource, 5, 'LREF_45', 'M');
+      await seedTlref(dataSource, 6, 'LREF_44', 'A');
+      await seedSup(dataSource, '3');
       await seedFan(dataSource, '1');
       await seedPar(dataSource, '1');
       await seedUrf(dataSource, '1');
@@ -152,17 +155,25 @@ describe('ControleV1Service (e2e)', () => {
         cdRemAnalyse: '1',
         cdFractionAnalysee: '1',
         cdUniteMesure: '1',
+        cdMethode: 'A',
+        accreAna: 'M',
       });
       const fctAssainissement = createTestFctAssainissement({
         ouvrages: [
           createTestOuvrage('0600000001', {
-            prelevements: [{ analyses: [analyse, { ...analyse, statutRsAnalyse: '2' }, analyse] }],
+            prelevements: [
+              { cdSupport: '3 ', analyses: [analyse] },
+              { cdSupport: '3', analyses: [{ ...analyse, statutRsAnalyse: '2', cdMethode: 'M', accreAna: 'A' }] },
+              { cdSupport: '3 ', analyses: [analyse] },
+            ],
           }),
         ],
       });
 
       const controles = await controleV1Service.execute('dep_test_analyse_batch', fctAssainissement);
-      expect(queries).toHaveLength(4);
+      expect(queries).toHaveLength(5);
+      expect(queries.filter((query) => query.includes('roseau.tlref'))).toHaveLength(1);
+      expect(queries.filter((query) => query.includes('lanceleau.sup'))).toHaveLength(1);
       expect(controles.filter(({ name }) => name === ControleName.CTL008)).toMatchObject(
         ['1', '2', '1'].map((code) => ({
           success: false,
@@ -171,6 +182,22 @@ describe('ControleV1Service (e2e)', () => {
           evenementType: EvenementType.ERREUR,
         })),
       );
+      for (const [name, error, code] of [
+        [ControleName.CTL006, ErrorCode.E2_006, '3 '],
+        [ControleName.CTL011, ErrorCode.E2_011, 'A'],
+        [ControleName.CTL016, ErrorCode.E2_016, 'M'],
+      ] as const) {
+        const failures = controles.filter((controle) => controle.name === name);
+        expect(failures).toHaveLength(2);
+        for (const failure of failures) {
+          expect(failure).toMatchObject({
+            success: false,
+            error,
+            errorParams: [code],
+            evenementType: EvenementType.ERREUR,
+          });
+        }
+      }
       for (const name of [
         ControleName.CTL007,
         ControleName.CTL009,
@@ -189,7 +216,7 @@ describe('ControleV1Service (e2e)', () => {
       const fctAssainissement = createTestFctAssainissement({
         ouvrages: [
           createTestOuvrage('0600000001', {
-            prelevements: [{ analyses: [createTestAnalyse('', '123')] }],
+            prelevements: [{ cdSupport: '', analyses: [createTestAnalyse('', '123')] }],
           }),
         ],
       });
@@ -527,6 +554,26 @@ describe('ControleV1Service (e2e)', () => {
       expect(ctl006).toBeDefined();
       expect(ctl006?.success).toBe(false);
       expect(ctl006?.error).toBe(ErrorCode.E2_006);
+    });
+
+    it('matches support codes with trailing spaces when sup_rfa is CHAR', async () => {
+      await dataSource.query('ALTER TABLE lanceleau.sup ALTER COLUMN sup_rfa TYPE CHAR(12)');
+      try {
+        await seedSup(dataSource, 'SUP001');
+        await seedDepot(dataSource, 'dep_test_ctl006_char');
+        const fctAssainissement = createTestFctAssainissement({
+          ouvrages: [
+            createTestOuvrage('0600000001', {
+              prelevements: [{ cdSupport: 'SUP001' }, { cdSupport: 'SUP001 ' }],
+            }),
+          ],
+        });
+
+        const controles = await controleV1Service.execute('dep_test_ctl006_char', fctAssainissement);
+        expect(controles.filter(({ name }) => name === ControleName.CTL006)).toMatchObject([{ success: true }]);
+      } finally {
+        await dataSource.query('ALTER TABLE lanceleau.sup ALTER COLUMN sup_rfa TYPE VARCHAR');
+      }
     });
   });
 
