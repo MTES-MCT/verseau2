@@ -50,7 +50,7 @@ Le projet est organisé en monorepo avec les composants suivants :
   - Interface utilisateur basée sur le Design System de l'État (DSFR)
   - Communication avec l'API backend
 
-- **Antivirus privé (apps/antivirus)** : application Node 24 autonome, avec son propre lockfile et un déploiement indépendant ; voir le [runbook de mise en service](docs/antivirus-rollout.md) et le [contrat HTTP](apps/antivirus/CONTRACT.md). La recette finale des gates API/worker reste un prérequis de release.
+- **Antivirus privé (apps/antivirus)** : application Node 26 autonome, avec son propre lockfile et un déploiement indépendant ; voir le [runbook de mise en service](docs/antivirus-rollout.md) et le [contrat HTTP](apps/antivirus/CONTRACT.md). La recette finale des gates API/worker reste un prérequis de release.
 
 - **Packages partagés**
   - `@lib/dossier` : Types et DTOs partagés

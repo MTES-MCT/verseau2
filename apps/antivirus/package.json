@@ -3,13 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": "24.x", "pnpm": "12.5.0" },
-  "packageManager": "pnpm@12.5.0",
+  "engines": { "node": "^26.15.0", "pnpm": "12.28.0" },
+  "packageManager": "pnpm@12.28.0",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "node --test test/*.test.ts",
     "start": "node dist/main.js",
     "scalingo-postbuild": "pnpm build && node scripts/configure-clamd.mjs"
   },
-  "devDependencies": { "@types/node": "24.10.1", "typescript": "6.0.2" }
+  "devDependencies": { "@types/node": "26.6.11", "typescript": "6.0.2" }
 }

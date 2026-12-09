@@ -80,7 +80,7 @@ services:
   # Redémarrer le service pour appliquer les modifications du code :
   # docker compose restart antivirus
   antivirus:
-    image: node:24
+    image: node:26
     container_name: verseau2-antivirus
     restart: unless-stopped
     working_dir: /scanner
