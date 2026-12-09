@@ -51,7 +51,7 @@
     "cache-manager": "^7.2.9",
     "cookie-parser": "^1.4.7",
     "fflate": "^0.8.3",
-    "form-data": "^4.0.6",
+    "form-data": "^4.0.7",
     "jose": "^6.2.15",
     "nestjs-cls": "^7.0.2",
     "nodemailer": "^10.4.0",
