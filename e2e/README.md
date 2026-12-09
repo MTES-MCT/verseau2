@@ -1,6 +1,6 @@
 # Cypress / Gherkin E2E
 
-Run from the repository root with Node 24, pnpm 12, Docker and a Cypress-supported desktop runtime (macOS, Windows or glibc-based Linux):
+Run from the repository root with Node 26, pnpm 12, Docker and a Cypress-supported desktop runtime (macOS, Windows or glibc-based Linux):
 
 ```sh
 pnpm install
