@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { RoseauGateway } from './roseau.gateway';
+import { RoseauGateway, TlrefCode } from './roseau.gateway';
 import { AgaEntity } from './entities/aga.entity';
 import { SclEntity } from './entities/scl.entity';
 import { SteuEntity } from './entities/steu.entity';
@@ -211,6 +211,21 @@ export class RoseauRepository implements RoseauGateway {
 
   async findTlrefByRfaAndCda(trlRfa: string, tlrefEltCda: string): Promise<TlrefEntity | null> {
     return this.tlrefRepository.findOne({ where: { trlRfa: trlRfa, tlrefEltCda: tlrefEltCda } });
+  }
+
+  async findExistingTlrefCodes(codes: TlrefCode[]): Promise<TlrefCode[]> {
+    if (codes.length === 0) {
+      return [];
+    }
+
+    return this.tlrefRepository.query<TlrefCode[]>(
+      `SELECT codes.rfa AS "trlRfa", codes.cda AS "tlrefEltCda"
+       FROM unnest($1::varchar[], $2::varchar[]) AS codes(rfa, cda)
+       WHERE EXISTS (
+         SELECT 1 FROM roseau.tlref t WHERE t.trl_rfa = codes.rfa AND t.tlref_elt_cda = codes.cda
+       )`,
+      [codes.map(({ trlRfa }) => trlRfa), codes.map(({ tlrefEltCda }) => tlrefEltCda)],
+    );
   }
 
   async checkSclAgglomerationLinksBatch(links: { cdScl: string; cdAga: string }[]): Promise<Set<string>> {

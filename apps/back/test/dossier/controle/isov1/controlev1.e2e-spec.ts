@@ -27,7 +27,7 @@ import { LanceleauRepository } from '@referentiel/lanceleau/lanceleau.repository
 import { MasaProvider } from '@masa/masa.provider';
 import { ControleV1DataFetcherService } from '@dossier/controle/isov1/controleV1DataFetcher.service';
 
-import { ControleName, ErrorCode } from '@lib/dossier';
+import { ControleName, ErrorCode, EvenementType } from '@lib/dossier';
 import { LoggerService } from '@shared/logger/logger.service';
 import { startPostgresContainer, getPostgresConnectionUri } from '../../../testcontainer.config';
 import {
@@ -52,7 +52,11 @@ import { initTestContainerImports } from '../../../init/initTestContainer';
 import { LoggerServiceMock } from '@shared/logger/logger.mock';
 
 // Import shared fixtures
-import { createTestFctAssainissement } from '../../../fixtures/fctAssainissement.fixture';
+import {
+  createTestAnalyse,
+  createTestFctAssainissement,
+  createTestOuvrage,
+} from '../../../fixtures/fctAssainissement.fixture';
 
 describe('ControleV1Service (e2e)', () => {
   let app: INestApplication<App>;
@@ -114,6 +118,85 @@ describe('ControleV1Service (e2e)', () => {
     await dataSource.query(`DELETE FROM controle`);
     await clearDepots(dataSource);
     await clearReferentielData(dataSource);
+  });
+
+  describe('Préchargement des références des analyses', () => {
+    let queries: string[];
+
+    beforeEach(() => {
+      queries = [];
+      jest.spyOn(dataSource.logger, 'logQuery').mockImplementation((query) => {
+        if (/\bFROM\s+"?(?:roseau"?\."?tlref|lanceleau"?\."?(?:fan|par|urf))"?\s/i.test(query)) {
+          queries.push(query);
+        }
+      });
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('charge les huit champs en quatre requêtes et conserve chaque erreur dans son ordre', async () => {
+      await seedTlref(dataSource, 1, 'LREF_43', '1');
+      await seedTlref(dataSource, 2, 'LREF_18', '1');
+      await seedTlref(dataSource, 3, 'LREF_17', '1');
+      await seedTlref(dataSource, 4, 'LREF_21', '1');
+      await seedFan(dataSource, '1');
+      await seedPar(dataSource, '1');
+      await seedUrf(dataSource, '1');
+      await seedDepot(dataSource, 'dep_test_analyse_batch');
+
+      const analyse = createTestAnalyse('1', '123', {
+        inSituAnalyse: '1',
+        statutRsAnalyse: '1',
+        qualRsAnalyse: '1',
+        finalite: '1',
+        cdRemAnalyse: '1',
+        cdFractionAnalysee: '1',
+        cdUniteMesure: '1',
+      });
+      const fctAssainissement = createTestFctAssainissement({
+        ouvrages: [
+          createTestOuvrage('0600000001', {
+            prelevements: [{ analyses: [analyse, { ...analyse, statutRsAnalyse: '2' }, analyse] }],
+          }),
+        ],
+      });
+
+      const controles = await controleV1Service.execute('dep_test_analyse_batch', fctAssainissement);
+      expect(queries).toHaveLength(4);
+      expect(controles.filter(({ name }) => name === ControleName.CTL008)).toMatchObject(
+        ['1', '2', '1'].map((code) => ({
+          success: false,
+          error: ErrorCode.E2_008,
+          errorParams: [code],
+          evenementType: EvenementType.ERREUR,
+        })),
+      );
+      for (const name of [
+        ControleName.CTL007,
+        ControleName.CTL009,
+        ControleName.CTL010,
+        ControleName.CTL012,
+        ControleName.CTL013,
+        ControleName.CTL015,
+        ControleName.CTL021,
+      ]) {
+        expect(controles.find((controle) => controle.name === name)?.success).toBe(true);
+      }
+    });
+
+    it('ne lance aucune requête pour les lots vides', async () => {
+      await seedDepot(dataSource, 'dep_test_analyse_empty');
+      const fctAssainissement = createTestFctAssainissement({
+        ouvrages: [
+          createTestOuvrage('0600000001', {
+            prelevements: [{ analyses: [createTestAnalyse('', '123')] }],
+          }),
+        ],
+      });
+
+      await controleV1Service.execute('dep_test_analyse_empty', fctAssainissement);
+      expect(queries).toHaveLength(0);
+    });
   });
 
   describe('CTL002 - verifySteuExists', () => {

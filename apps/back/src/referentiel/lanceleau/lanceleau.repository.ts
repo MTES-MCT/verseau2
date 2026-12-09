@@ -85,6 +85,36 @@ export class LanceleauRepository implements LanceleauGateway {
     return this.urfRepository.findOne({ where: { urfRfa } });
   }
 
+  findExistingFanRfas(rfas: string[]): Promise<Set<string>> {
+    return this.findExistingRfas('fan', rfas);
+  }
+
+  findExistingParRfas(rfas: string[]): Promise<Set<string>> {
+    return this.findExistingRfas('par', rfas);
+  }
+
+  findExistingUrfRfas(rfas: string[]): Promise<Set<string>> {
+    return this.findExistingRfas('urf', rfas);
+  }
+
+  private async findExistingRfas(table: 'fan' | 'par' | 'urf', rfas: string[]): Promise<Set<string>> {
+    if (rfas.length === 0) {
+      return new Set();
+    }
+
+    // Renvoyer le code demandé et conserver la comparaison des colonnes CHAR du référentiel.
+    const repository = { fan: this.fanRepository, par: this.parRepository, urf: this.urfRepository }[table];
+    const rows = await repository.query<{ rfa: string }[]>(
+      `SELECT codes.rfa
+       FROM unnest($1::text[]) AS codes(rfa)
+       WHERE EXISTS (
+         SELECT 1 FROM lanceleau.${table} ref WHERE ref.${table}_rfa = codes.rfa::bpchar
+       )`,
+      [rfas],
+    );
+    return new Set(rows.map(({ rfa }) => rfa));
+  }
+
   async hasRole(prCdn: number, roleCdn: number): Promise<boolean> {
     const role = await this.orionRoleForPrincipalRepository.findOne({ where: { prCdn, roleCdn } });
     return !!role;

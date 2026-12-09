@@ -1,7 +1,25 @@
-import { Injectable } from '@nestjs/common';
-import type { FctAssainissement } from '@lib/parser';
+import { Inject, Injectable } from '@nestjs/common';
+import type { Analyse, FctAssainissement } from '@lib/parser';
 import { MasaProvider } from '@masa/masa.provider';
 import { ItvCdnByRfa, SteuCdnBySandreCda } from '@masa/masa.dto';
+import { RoseauGateway } from '@referentiel/roseau/roseau.gateway';
+import { LanceleauGateway } from '@referentiel/lanceleau/lanceleau.gateway';
+
+const analyseTlrefLists = [
+  ['inSituAnalyse', 'LREF_43'],
+  ['statutRsAnalyse', 'LREF_20'],
+  ['qualRsAnalyse', 'LREF_18'],
+  ['finalite', 'LREF_17'],
+  ['cdRemAnalyse', 'LREF_21'],
+] as const satisfies readonly [keyof Analyse, string][];
+
+export type AnalyseReferenceField =
+  (typeof analyseTlrefLists)[number][0] | 'cdFractionAnalysee' | 'cdParametre' | 'cdUniteMesure';
+
+export interface AnalyseReferenceData {
+  analyses: Analyse[];
+  references: Map<AnalyseReferenceField, Set<string>>;
+}
 
 export interface ControleV1MasaData {
   steus: SteuCdnBySandreCda[];
@@ -13,12 +31,26 @@ export interface ControleV1MasaData {
 
 @Injectable()
 export class ControleV1DataFetcherService {
-  constructor(private readonly masaProvider: MasaProvider) {}
+  constructor(
+    private readonly masaProvider: MasaProvider,
+    @Inject(RoseauGateway) private readonly roseauGateway: RoseauGateway,
+    @Inject(LanceleauGateway) private readonly lanceleauGateway: LanceleauGateway,
+  ) {}
+
+  async load(
+    fctAssainissement: FctAssainissement,
+  ): Promise<ControleV1MasaData & { analyseData: AnalyseReferenceData }> {
+    const [masaData, analyseData] = await Promise.all([
+      this.loadMasaData(fctAssainissement),
+      this.loadAnalyseReferences(fctAssainissement),
+    ]);
+    return { ...masaData, analyseData };
+  }
 
   // Préchargement batch des données MASA (CTL002, CTL004, CTL005, CTL023)
   // Un seul appel par type de données pour tout le fichier, en parallèle.
   // Quand l'API REST MASA sera disponible, seul MasaProvider changera.
-  async load(fctAssainissement: FctAssainissement): Promise<ControleV1MasaData> {
+  private async loadMasaData(fctAssainissement: FctAssainissement): Promise<ControleV1MasaData> {
     const steuCdas = this.extractSteuCdas(fctAssainissement);
     const exploitantRfas = this.extractExploitantRfas(fctAssainissement);
     const [steus, itvs] = await Promise.all([
@@ -43,6 +75,45 @@ export class ControleV1DataFetcherService {
       existingPmos,
       validSclAgaLinks,
     };
+  }
+
+  private async loadAnalyseReferences(fctAssainissement: FctAssainissement): Promise<AnalyseReferenceData> {
+    const analyses = fctAssainissement.ouvrages.flatMap((ouvrage) =>
+      ouvrage.pointMesure.flatMap((pmo) => pmo.prelevement.flatMap((prelevement) => prelevement.analyse)),
+    );
+    const distinctCodes = (field: AnalyseReferenceField) => {
+      const codes = new Set<string>();
+      for (const analyse of analyses) {
+        const code = analyse[field];
+        if (code) {
+          codes.add(code);
+        }
+      }
+      return [...codes];
+    };
+
+    const tlrefCodes = analyseTlrefLists.flatMap(([field, trlRfa]) =>
+      distinctCodes(field).map((tlrefEltCda) => ({ trlRfa, tlrefEltCda })),
+    );
+    const [tlrefs, fractions, parametres, unites] = await Promise.all([
+      this.roseauGateway.findExistingTlrefCodes(tlrefCodes),
+      this.lanceleauGateway.findExistingFanRfas(distinctCodes('cdFractionAnalysee')),
+      this.lanceleauGateway.findExistingParRfas(distinctCodes('cdParametre')),
+      this.lanceleauGateway.findExistingUrfRfas(distinctCodes('cdUniteMesure')),
+    ]);
+
+    const references = new Map<AnalyseReferenceField, Set<string>>([
+      ['cdFractionAnalysee', fractions],
+      ['cdParametre', parametres],
+      ['cdUniteMesure', unites],
+    ]);
+    for (const [field, list] of analyseTlrefLists) {
+      references.set(
+        field,
+        new Set(tlrefs.filter(({ trlRfa }) => trlRfa === list).map(({ tlrefEltCda }) => tlrefEltCda)),
+      );
+    }
+    return { analyses, references };
   }
 
   private extractSteuCdas(fctAssainissement: FctAssainissement): string[] {

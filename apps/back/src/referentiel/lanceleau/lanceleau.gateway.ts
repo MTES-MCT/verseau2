@@ -20,6 +20,9 @@ export interface LanceleauGateway {
   findFanByRfa(fanRfa: string): Promise<FanEntity | null>;
   findParByRfa(parRfa: string): Promise<ParEntity | null>;
   findUrfByRfa(urfRfa: string): Promise<UrfEntity | null>;
+  findExistingFanRfas(rfas: string[]): Promise<Set<string>>;
+  findExistingParRfas(rfas: string[]): Promise<Set<string>>;
+  findExistingUrfRfas(rfas: string[]): Promise<Set<string>>;
   hasRole(prCdn: number, roleCdn: number): Promise<boolean>;
   findOrionRolesByPrCdn(prCdn: number): Promise<RolePrincipal[] | null>;
   findAgentByOrionLogin(orionLogin: string): Promise<Agent | null>;

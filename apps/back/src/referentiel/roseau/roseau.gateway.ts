@@ -17,6 +17,8 @@ import {
   SteuRef,
 } from '@masa/masa.dto';
 
+export type TlrefCode = Pick<TlrefEntity, 'trlRfa' | 'tlrefEltCda'>;
+
 export interface RoseauGateway {
   findSteu(): Promise<SteuEntity[]>;
   findSteuBySandreCda(sandreCda: string): Promise<SteuEntity | null>;
@@ -28,6 +30,7 @@ export interface RoseauGateway {
   checkPmoExistenceBatch(queries: { cdSteu: string; numPmo: string; locPoint: string }[]): Promise<Set<string>>;
   checkSclAgglomerationLinksBatch(links: { cdScl: string; cdAga: string }[]): Promise<Set<string>>;
   findTlrefByRfaAndCda(trlRfa: string, tlrefEltCda: string): Promise<TlrefEntity | null>;
+  findExistingTlrefCodes(codes: TlrefCode[]): Promise<TlrefCode[]>;
   findCapaciteNominaleBySteuSandreAndYear(steuSandreCda: string, year: number): Promise<number | null>;
   findCapaciteNominaleBatch(steuSandreCdas: string[], year: number): Promise<CapaciteNominaleBySandreCda[]>;
   findConcentrationsMoyennesAnnuellesBatch(
