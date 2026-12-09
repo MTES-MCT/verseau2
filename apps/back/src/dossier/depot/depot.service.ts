@@ -1,9 +1,10 @@
 import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { canDownloadDepotXml } from '@lib/dossier';
+import { ControleSandreStatus, ControleStatus, DepotStatus, DepotStep, EtapeMetier } from '@lib/dossier';
 import type { CreateDepotModel, DepotModel } from './depot.model';
 import { DepotGateway } from './depot.gateway';
 import { S3 } from '@infra/s3/s3';
 import { LoggerService } from '@shared/logger/logger.service';
+import { canDownloadAnalyzedXml } from './antivirusAnalysis.model';
 
 @Injectable()
 export class DepotService {
@@ -63,6 +64,21 @@ export class DepotService {
     return updatedDepot;
   }
 
+  async startFileProcessing(id: string, filePath: string): Promise<boolean> {
+    const updatedDepot = await this.depotGateway.updateDepot(
+      id,
+      {
+        status: DepotStatus.EN_COURS_DE_TRAITEMENT,
+        step: DepotStep.CONTROLE_IN_PROGRESS,
+        etapeMetier: EtapeMetier.CONTROLE_REFERENTIEL,
+        controleStatus: ControleStatus.PENDING,
+        controleSandreStatus: ControleSandreStatus.PENDING,
+      },
+      filePath,
+    );
+    return updatedDepot !== null;
+  }
+
   async downloadRapport(depotId: string): Promise<Buffer> {
     const depot = await this.findById(depotId);
 
@@ -80,7 +96,7 @@ export class DepotService {
   async downloadXml(depotId: string): Promise<Buffer> {
     const depot = await this.findById(depotId);
 
-    if (!canDownloadDepotXml(depot.antivirusAnalysis?.status)) {
+    if (!canDownloadAnalyzedXml(depot.path, depot.antivirusAnalysis)) {
       throw new ForbiddenException('Fichier XML indisponible : contrôle antivirus non validé.');
     }
 

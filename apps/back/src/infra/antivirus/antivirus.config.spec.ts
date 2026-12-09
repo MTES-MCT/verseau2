@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { validateEnv } from '../config/env.validation';
@@ -91,14 +92,16 @@ describe('Antivirus configuration and DI', () => {
     const bypassEnv = { NODE_ENV: 'production', JWT_SECRET: env.JWT_SECRET, ANTIVIRUS_BYPASS: 'true' };
     expect(validateEnv(bypassEnv)).toBe(bypassEnv);
     const gateway = createAntivirusGateway(new ConfigService(bypassEnv));
-    await expect(gateway.scan(Buffer.from('xml'))).rejects.toMatchObject({ code: 'SCANNER_BYPASSED' });
+    await expect(gateway.scanStream(Readable.from([Buffer.from('xml')]), 3)).resolves.toMatchObject({
+      errorCode: 'SCANNER_BYPASSED',
+    });
     expect(antivirusScanResponseSchema.safeParse({ verdict: 'ignored' }).success).toBe(false);
   });
 
   it('allows an unrelated nonproduction app to boot without ever approving a scan', async () => {
     const gateway = createAntivirusGateway(new ConfigService({ NODE_ENV: 'test' }));
-    await expect(gateway.scan(Buffer.from('xml'))).rejects.toMatchObject({
-      code: 'SCANNER_NOT_CONFIGURED',
+    await expect(gateway.scanStream(Readable.from([Buffer.from('xml')]), 3)).resolves.toMatchObject({
+      errorCode: 'SCANNER_NOT_CONFIGURED',
       retryable: false,
     });
   });
@@ -108,7 +111,9 @@ describe('Antivirus configuration and DI', () => {
       .overrideProvider(AntivirusGateway)
       .useClass(MockAntivirusGateway)
       .compile();
-    const response = await module.get<AntivirusGateway>(AntivirusGateway).scan(Buffer.from('xml'));
+    const response = await module
+      .get<AntivirusGateway>(AntivirusGateway)
+      .scanStream(Readable.from([Buffer.from('xml')]), 3);
     expect(response).toMatchObject({
       verdict: 'clean',
       engineVersion: 'mock',

@@ -64,16 +64,69 @@ export class WorkerService implements OnModuleInit {
             options,
             async ([job]) => {
               const context = this.createJobContext(queueName, job, { depotId: job.data.depotId });
-              return this.cls.runWith({ correlationId: job.data.correlationId, jobContext: context }, async () => {
-                const startedAt = this.logJobStarted(context);
-                try {
-                  await this.antivirusProcessorService.exhausted(job.data);
-                  this.logJobCompleted(context, startedAt);
-                } catch (error) {
-                  this.logJobFailed(context, startedAt, error);
-                  throw error;
-                }
-              });
+              return await this.cls.runWith(
+                { correlationId: job.data.correlationId, jobContext: context },
+                async () => {
+                  const startedAt = this.logJobStarted(context);
+                  try {
+                    const result = await this.antivirusProcessorService.exhausted(job.data);
+                    this.logJobCompleted(context, startedAt);
+                    return result;
+                  } catch (error: unknown) {
+                    this.logJobFailed(context, startedAt, error);
+                    throw error;
+                  }
+                },
+              );
+            },
+          );
+          break;
+        case QueueName.antivirus_scan:
+          await this.queueService.work<FichierDeDepot & { correlationId?: string }>(
+            queueName,
+            options,
+            async ([job]) => {
+              const context = this.createJobContext(queueName, job, { depotId: job.data.depotId });
+              return await this.cls.runWith(
+                { correlationId: job.data.correlationId, jobContext: context },
+                async () => {
+                  const startedAt = this.logJobStarted(context);
+                  try {
+                    const result = await this.antivirusProcessorService.process(job.data, {
+                      retryCount: job.retryCount,
+                      retryLimit: job.retryLimit,
+                    });
+                    this.logJobCompleted(context, startedAt);
+                    return result;
+                  } catch (error: unknown) {
+                    this.logJobFailed(context, startedAt, error);
+                    throw error;
+                  }
+                },
+              );
+            },
+          );
+          break;
+        case QueueName.process_file:
+          await this.queueService.work<FichierDeDepot & { correlationId?: string }>(
+            queueName,
+            options,
+            async ([job]) => {
+              const context = this.createJobContext(queueName, job, { depotId: job.data.depotId });
+              return await this.cls.runWith(
+                { correlationId: job.data.correlationId, jobContext: context },
+                async () => {
+                  const startedAt = this.logJobStarted(context);
+                  try {
+                    const result = await this.fileProcessorService.process(job.data);
+                    this.logJobCompleted(context, startedAt);
+                    return result;
+                  } catch (error: unknown) {
+                    this.logJobFailed(context, startedAt, error);
+                    throw error; // Re-throw so pg-boss still marks it as failed for retry
+                  }
+                },
+              );
             },
           );
           break;
@@ -93,36 +146,6 @@ export class WorkerService implements OnModuleInit {
                   } catch (error: unknown) {
                     this.logJobFailed(context, startedAt, error);
                     throw error;
-                  }
-                },
-              );
-            },
-          );
-          break;
-        case QueueName.antivirus_scan:
-        case QueueName.process_file:
-          await this.queueService.work<FichierDeDepot & { correlationId?: string }>(
-            queueName,
-            options,
-            async ([job]) => {
-              const context = this.createJobContext(queueName, job, { depotId: job.data.depotId });
-              return await this.cls.runWith(
-                { correlationId: job.data.correlationId, jobContext: context },
-                async () => {
-                  const startedAt = this.logJobStarted(context);
-                  try {
-                    const result =
-                      queueName === QueueName.antivirus_scan
-                        ? await this.antivirusProcessorService.process(job.data, {
-                            retryCount: job.retryCount,
-                            retryLimit: job.retryLimit,
-                          })
-                        : await this.fileProcessorService.process(job.data);
-                    this.logJobCompleted(context, startedAt);
-                    return result;
-                  } catch (error: unknown) {
-                    this.logJobFailed(context, startedAt, error);
-                    throw error; // Re-throw so pg-boss still marks it as failed for retry
                   }
                 },
               );

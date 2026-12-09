@@ -1,22 +1,22 @@
 import { DepotEntity } from './depot.entity';
 import type { DepotModel } from './depot.model';
-import { canDownloadDepotXml, DepotStatus, type DepotDto } from '@lib/dossier';
-import { normalizeAntivirusAnalysis } from './antivirusAnalysis.model';
+import { DepotStatus, type DepotDto } from '@lib/dossier';
+import { canDownloadAnalyzedXml, normalizeAntivirusAnalysis } from './antivirusAnalysis.model';
 import { DepotError } from './depotError';
 
 export const mapDepotEntityToDepotDto = (depotModel: DepotModel): DepotDto => {
-  const antivirusStatus = normalizeAntivirusAnalysis(depotModel.id, depotModel.antivirusAnalysis).status;
+  const analysis = normalizeAntivirusAnalysis(depotModel.id, depotModel.antivirusAnalysis);
   return {
     id: depotModel.id,
     numeroDepotVerseau1: depotModel.masa?.numeroDepotVerseau1,
     nomOriginalFichier: depotModel.nomOriginalFichier,
     status: depotModel.status,
-    antivirusStatus,
+    antivirusStatus: analysis.status,
     antivirusTechnicalFailure:
       depotModel.status === DepotStatus.REJETE &&
       (depotModel.error === DepotError.ANTIVIRUS_TECHNICAL_FAILURE ||
         depotModel.error === DepotError.ANTIVIRUS_RETRY_EXHAUSTED),
-    xmlDownloadAvailable: Boolean(depotModel.path) && canDownloadDepotXml(antivirusStatus),
+    xmlDownloadAvailable: Boolean(depotModel.path) && canDownloadAnalyzedXml(depotModel.path, analysis),
     etapeMetier: depotModel.etapeMetier,
     rapportPath: depotModel.rapportPath,
     createdAt: depotModel.createdAt,

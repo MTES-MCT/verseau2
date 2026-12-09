@@ -5,7 +5,7 @@ export interface DepotGateway {
   findDepotById(id: string): Promise<DepotModel | null>;
   findDepotByIdWithUser(id: string): Promise<DepotModel | null>;
   findAllDepotsByAdmin(): Promise<DepotModel[]>;
-  updateDepot(id: string, updateData: UpdateDepotModel): Promise<DepotModel | null>;
+  updateDepot(id: string, updateData: UpdateDepotModel, processingFilePath?: string): Promise<DepotModel | null>;
   findByUserId(userId: string): Promise<DepotModel[]>;
   findByItvCdn(itvCdn: number): Promise<DepotModel[]>;
 }

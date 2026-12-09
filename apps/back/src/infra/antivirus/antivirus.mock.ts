@@ -17,21 +17,17 @@ export class MockAntivirusGateway implements AntivirusGateway {
       if (bytes !== size) {
         throw new Error('Mock scan length mismatch');
       }
-      return { ...(await this.scan(Buffer.alloc(0))), sha256: hash.digest('hex') };
+      return {
+        verdict: 'clean',
+        retryable: false,
+        scannedAt: new Date().toISOString(),
+        sha256: hash.digest('hex'),
+        engineVersion: 'mock',
+        signatureVersion: '0',
+        signatureUpdatedAt: new Date().toISOString(),
+      };
     } finally {
       stream.destroy();
     }
-  }
-
-  scan(buffer: Buffer): Promise<AntivirusScanResult> {
-    return Promise.resolve({
-      verdict: 'clean',
-      retryable: false,
-      scannedAt: new Date().toISOString(),
-      sha256: createHash('sha256').update(buffer).digest('hex'),
-      engineVersion: 'mock',
-      signatureVersion: '0',
-      signatureUpdatedAt: new Date().toISOString(),
-    });
   }
 }

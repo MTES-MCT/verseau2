@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Config } from './config.ts';
 import { CLAMD_MAX_SCAN_TIME_MS, failureResult, ScanFailure, type EngineMetadata, type ScanResult } from './contract.ts';
-import { inspectEngine, scanStream } from './clamd.ts';
+import { inspectEngine, scanStream, type ScanProgress } from './clamd.ts';
 
 function json(response: ServerResponse, status: number, body: unknown): void {
   if (response.destroyed) {
@@ -38,8 +38,7 @@ export function createScannerServer(config: Config, log: (metric: Metric) => voi
     request.on('error', () => {});
     const token = createHash('sha256').update(request.headers.authorization ?? '').digest();
     if (!timingSafeEqual(token, expectedToken)) {
-      json(response, 401, failureResult(new ScanFailure('UNAUTHORIZED', 401, false)));
-      return;
+      throw new ScanFailure('UNAUTHORIZED');
     }
     if (request.method === 'GET' && request.url === '/health/live') {
       json(response, 200, { status: 'live' });
@@ -57,11 +56,11 @@ export function createScannerServer(config: Config, log: (metric: Metric) => voi
       return;
     }
     if (request.method !== 'POST' || request.url !== '/scan') {
-      throw new ScanFailure('NOT_FOUND', 404, false);
+      throw new ScanFailure('NOT_FOUND');
     }
     if (request.headers['content-type']?.toLowerCase() !== 'application/octet-stream' ||
         request.headers['content-encoding'] !== undefined) {
-      throw new ScanFailure('UNSUPPORTED_MEDIA_TYPE', 415, false);
+      throw new ScanFailure('UNSUPPORTED_MEDIA_TYPE');
     }
     if (busy || performance.now() < cooldownUntil) {
       log({ event: 'scan', verdict: 'error', errorCode: 'BUSY', durationMs: 0 });
@@ -78,42 +77,33 @@ export function createScannerServer(config: Config, log: (metric: Metric) => voi
     };
     response.once('close', disconnect);
     let metadata: EngineMetadata | undefined;
-    let sha256: string | null = null;
+    const progress: ScanProgress = { sha256: null };
     let result: ScanResult;
     let status = 200;
-    let daemonScanning = false;
-    let daemonStartedAt = 0;
     try {
       metadata = await inspectEngine(config.socketPath, config.signatureMaxAgeMs, controller.signal);
       if (request.headers.expect?.toLowerCase() === '100-continue') {
         response.writeContinue();
       }
-      const verdict = await scanStream(request, config.socketPath, controller.signal, hash => { sha256 = hash; }, scanning => {
-        daemonScanning = scanning;
-        if (scanning) { daemonStartedAt = performance.now(); }
-      });
+      const { sha256, ...verdict } = await scanStream(request, config.socketPath, controller.signal, progress);
       const after = await inspectEngine(config.socketPath, config.signatureMaxAgeMs, controller.signal);
       if (JSON.stringify(after) !== JSON.stringify(metadata)) {
         throw new ScanFailure('ENGINE_CHANGED');
       }
-      if (!sha256) {
-        throw new ScanFailure('CLAMD_PROTOCOL');
-      }
       result = { ...verdict, ...metadata, sha256, scannedAt: new Date().toISOString(), retryable: false };
     } catch (error) {
-      const failure = controller.signal.aborted ? new ScanFailure('SCAN_TIMEOUT', 504) :
-        error instanceof ScanFailure ? error : new ScanFailure('INTERNAL_ERROR', 500);
+      const failure = controller.signal.aborted ? new ScanFailure('SCAN_TIMEOUT') :
+        error instanceof ScanFailure ? error : new ScanFailure('INTERNAL_ERROR');
       status = failure.status;
-      result = failureResult(failure, metadata, sha256);
+      result = failureResult(failure, metadata, progress.sha256);
     } finally {
       clearTimeout(timer);
       response.off('close', disconnect);
-      request.pause();
-      if (daemonScanning) {
+      if (progress.submittedAt !== undefined) {
         // INSTREAM has no cancellation command once submitted. A disconnected
         // scan can continue in clamd: reject new scans until its bounded engine
         // budget elapses instead of silently queueing work behind it.
-        cooldownUntil = daemonStartedAt + CLAMD_MAX_SCAN_TIME_MS + 1000;
+        cooldownUntil = progress.submittedAt + CLAMD_MAX_SCAN_TIME_MS + 1000;
       }
       busy = false;
     }
@@ -121,19 +111,15 @@ export function createScannerServer(config: Config, log: (metric: Metric) => voi
       durationMs: Math.round(performance.now() - started) });
     json(response, status, result);
   };
+  const respond = (request: IncomingMessage, response: ServerResponse) => {
+    void handle(request, response).catch(error => {
+      const failure = error instanceof ScanFailure ? error : new ScanFailure('INTERNAL_ERROR');
+      json(response, failure.status, failureResult(failure));
+    });
+  };
   const server = createServer({ maxHeaderSize: 8192, requestTimeout: config.scanTimeoutMs + 1000,
-    headersTimeout: Math.min(10000, config.scanTimeoutMs + 1000), keepAliveTimeout: 1 }, (request, response) => {
-    void handle(request, response).catch(error => {
-      const failure = error instanceof ScanFailure ? error : new ScanFailure('INTERNAL_ERROR', 500);
-      json(response, failure.status, failureResult(failure));
-    });
-  });
-  server.on('checkContinue', (request, response) => {
-    void handle(request, response).catch(error => {
-      const failure = error instanceof ScanFailure ? error : new ScanFailure('INTERNAL_ERROR', 500);
-      json(response, failure.status, failureResult(failure));
-    });
-  });
+    headersTimeout: Math.min(10000, config.scanTimeoutMs + 1000), keepAliveTimeout: 1 }, respond);
+  server.on('checkContinue', respond);
   server.maxConnections = 64;
   server.maxRequestsPerSocket = 1;
   server.on('clientError', (_error, socket) => {

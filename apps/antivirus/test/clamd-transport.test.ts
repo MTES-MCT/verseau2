@@ -14,6 +14,8 @@ const scanBodyLength = Buffer.alloc(4);
 scanBodyLength.writeUInt32BE(scanBody.length);
 const streamChunk = Buffer.concat([Buffer.from('zINSTREAM\0'), scanBodyLength, scanBody]);
 const streamWithTerminator = Buffer.concat([streamChunk, Buffer.alloc(4)]);
+const [weekday, day, month, year, time] = new Date().toUTCString().replace(',', '').split(' ');
+const engineVersionReply = `ClamAV 1.4.6/12345/${weekday} ${month} ${day} ${time} ${year}\0`;
 
 async function startScanner(t: TestContext, scanTimeoutMs = 1000) {
   const directory = await mkdtemp(join(tmpdir(), 'av-test-'));
@@ -106,8 +108,7 @@ function engineReply(received: Buffer): string | undefined {
     return 'PONG\0';
   }
   if (command === 'zVERSION\0') {
-    const [weekday, day, month, year, time] = new Date().toUTCString().replace(',', '').split(' ');
-    return `ClamAV 1.4.6/12345/${weekday} ${month} ${day} ${time} ${year}\0`;
+    return engineVersionReply;
   }
 }
 
@@ -190,13 +191,40 @@ test('closing active HTTP connections also closes the clamd scan socket', { time
   await Promise.all([closed, shutdown, rejected]);
 });
 
-test('zero-byte EOF during an incomplete upload is retryable and does not start cooldown', async t => {
-  const { scanPartial, socketPath } = await startScanner(t);
-  // Send a graceful EOF without replying only after clamd would have received an INSTREAM chunk.
-  const daemon = await startDaemon(socketPath, received => received.equals(streamChunk) ? '' : engineReply(received));
+for (const { name, reply, status, code, retryable } of [
+  { name: 'zero-byte EOF', reply: '', status: 503, code: 'CLAMD_UNAVAILABLE', retryable: true },
+  { name: 'early OK', reply: 'stream: OK\0', status: 503, code: 'CLAMD_PROTOCOL', retryable: false },
+  { name: 'timeout', reply: undefined, status: 504, code: 'SCAN_TIMEOUT', retryable: true },
+]) {
+  test(`${name} during an incomplete upload has no hash or cooldown`, async t => {
+    const { scanPartial, socketPath } = await startScanner(t);
+    const daemon = await startDaemon(socketPath, received => received.equals(streamChunk) ? reply : engineReply(received));
+    t.after(() => once(daemon.close(), 'close'));
+    await expectFailure(await scanPartial(), status, code, retryable);
+    await expectFailure(await scanPartial(), status, code, retryable);
+  });
+}
+
+test('a signature reload during a complete scan never certifies it as clean', async t => {
+  const { scan, socketPath } = await startScanner(t);
+  let version = '12345';
+  const daemon = await startDaemon(socketPath, received => {
+    if (received.equals(streamWithTerminator)) {
+      version = '12346';
+      return 'stream: OK\0';
+    }
+    return engineReply(received)?.replace('/12345/', `/${version}/`);
+  });
   t.after(() => once(daemon.close(), 'close'));
-  await expectFailure(await scanPartial(), 503, 'CLAMD_UNAVAILABLE', true);
-  await expectFailure(await scanPartial(), 503, 'CLAMD_UNAVAILABLE', true);
+  const sha256 = createHash('sha256').update(scanBody).digest('hex');
+  await expectFailure(await scan(), 503, 'ENGINE_CHANGED', true, sha256);
+
+  const recovered = await scan();
+  assert.equal(recovered.status, 200);
+  const result = await recovered.json();
+  assert.equal(result.verdict, 'clean');
+  assert.equal(result.sha256, sha256);
+  assert.equal(result.signatureVersion, '12346');
 });
 
 for (const { name, reply, status, code, retryable } of [

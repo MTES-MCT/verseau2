@@ -23,10 +23,18 @@ import request from 'supertest';
 import type { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import cookieParser from 'cookie-parser';
-import { PgBoss } from 'pg-boss';
+import type { PgBoss } from 'pg-boss';
 
 import { DepotEntity } from '@dossier/depot/depot.entity';
-import { DepotStatus, DepotStep, ControleStatus, ControleSandreStatus, ErrorCode, MasaStatus } from '@lib/dossier';
+import {
+  AntivirusStatus,
+  DepotStatus,
+  DepotStep,
+  ControleStatus,
+  ControleSandreStatus,
+  ErrorCode,
+  MasaStatus,
+} from '@lib/dossier';
 import { MasaWebhookStatus } from '@dossier/masa/masa.model';
 import { MasaService } from '@dossier/masa/masa.service';
 import { QueueGateway, PGBOSS, QueueName, Queue, RapportDestinataire } from '@infra/queue/queue';
@@ -35,18 +43,14 @@ import { AgentVerseauClient } from '@infra/agentVerseauClient/agentVerseauClient
 import { NotificationGateway } from '@notification/notification.gateway';
 import { SandreService } from '@dossier/controle/technique/sandre/sandre.service';
 import { ApiModule } from '../../src/api/api.module';
-import { InfraModule } from '@infra/infra.module';
-import { InfraWithRealDbMockModule } from '../mock/infraWithRealDbMock.module';
 import { Authentication } from '@authentication/authentication';
 import { AuthenticationMiddleware } from '@authentication/authentication.middleware';
-import { ThrottlerConfigModule } from '@infra/throttler/throttler.module';
 import { WorkerModule } from '@worker/worker.module';
 import { FileProcessorService } from '@worker/fileProcessor/fileProcessor.service';
 import { ControleMetierProcessorService } from '@worker/controleMetier/controleMetierProcessor.service';
 import { ControleSandrePollProcessorService } from '@worker/controleSandre/controle-sandre-poll.processor.service';
 
 import { startPostgresContainer, getPostgresConnectionUri } from '../testcontainer.config';
-import { initTestContainerImports } from '../init/initTestContainer';
 import { createReferentielDataset, seedScl, seedSteu, seedTlref } from '../createReferentielDataset';
 import { seedUserWithDroits, clearUserWithDroits, seedVSteuSclItv } from '../userWithDroitsDataset.helper';
 import { waitForJobCompletion, waitFor, getJobsForDepot } from '../mock/queueTestHelper';
@@ -66,34 +70,11 @@ import { LoggerService } from '@shared/logger/logger.service';
 import { loggerValueMock } from '@shared/logger/logger.mock';
 import { ControleEntity } from '@dossier/controle/controle.entity';
 import { uploadTestDepot } from '../depotUpload.helper';
-import type { SendOptions } from '@infra/queue/pgboss';
-import { AntivirusGateway } from '@infra/antivirus/antivirus.gateway';
+import { AntivirusGateway, scanFailure } from '@infra/antivirus/antivirus.gateway';
 import { MockAntivirusGateway } from '@infra/antivirus/antivirus.mock';
 import { AntivirusProcessorService } from '@worker/antivirus/antivirusProcessor.service';
-import { AntivirusTransientError } from '@infra/antivirus/antivirus.errors';
 import { cleanScan } from '../fixtures/antivirus';
 import { AntivirusAnalysisEntity } from '@dossier/depot/antivirusAnalysis.entity';
-
-/**
- * Real Queue Service implementation for testing.
- * Uses the real PgBoss instance.
- */
-class RealQueueService implements Queue {
-  constructor(private readonly pgboss: PgBoss) {}
-
-  async send<TData = object>(name: string, data?: TData, options?: SendOptions): Promise<string | null> {
-    const result = await this.pgboss.send(name, data as object, options);
-    return result;
-  }
-
-  async work<TData>(
-    name: string,
-    options: { batchSize: number },
-    handler: (job: Array<{ id: string; name: string; data: TData }>) => Promise<unknown>,
-  ): Promise<string> {
-    return await this.pgboss.work(name, { ...options, pollingIntervalSeconds: 0.5 }, handler);
-  }
-}
 
 /**
  * E2E Test Suite with Real PgBoss Queue and Worker Processing
@@ -110,7 +91,6 @@ class RealQueueService implements Queue {
 describe('Dossier E2E - Real Queue Processing', () => {
   let app: INestApplication<App>;
   let dataSource: DataSource;
-  let pgboss: PgBoss;
   let authService: Authentication;
   let s3Mock: S3TestMock;
   let agentVerseauClientMock: TransferClientTestMock;
@@ -196,7 +176,7 @@ describe('Dossier E2E - Real Queue Processing', () => {
 
   const enqueueJob = async <TData extends object>(name: QueueName, data: TData): Promise<string | null> => {
     const queueService = app.get<Queue>(QueueGateway);
-    return await queueService.send(name, data);
+    return await queueService.send(name, data, { retryLimit: 0 });
   };
 
   const createTestDepotId = (prefix: string): string => {
@@ -213,52 +193,16 @@ describe('Dossier E2E - Real Queue Processing', () => {
     await startPostgresContainer({ new: true });
     const connectionUri = getPostgresConnectionUri();
 
-    // Set DATABASE_URL for PgBoss to use the testcontainer
-    process.env.DATABASE_URL = connectionUri;
-
     s3Mock = new S3TestMock();
     agentVerseauClientMock = new TransferClientTestMock();
     agenceEauClientMock = new AgenceEauClientTestMock();
     notificationMock = new NotificationGatewayTestMock();
 
-    // Create real PgBoss instance
-    pgboss = new PgBoss({
-      connectionString: connectionUri,
-      // Reduce polling interval for faster test execution
-      monitorIntervalSeconds: 1,
-      superviseIntervalSeconds: 1,
-      queueCacheIntervalSeconds: 1,
-    });
-
-    pgboss.on('error', (error) => {
-      console.error('PgBoss error:', error);
-    });
-
-    // Start PgBoss and create queues before building the module
-    await pgboss.start();
-    for (const queueName of Object.values(QueueName)) {
-      await pgboss.createQueue(queueName, { retryLimit: 0 });
-    }
-
-    // Create real queue service instance
-    const realQueueService = new RealQueueService(pgboss);
-
     const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [
-        ...initTestContainerImports(connectionUri),
-        ApiModule,
-        ThrottlerConfigModule,
-        WorkerModule, // Include WorkerModule to register job handlers
-      ],
+      imports: [ApiModule, WorkerModule],
     })
       .overrideProvider(AntivirusGateway)
       .useClass(MockAntivirusGateway)
-      .overrideModule(InfraModule)
-      .useModule(InfraWithRealDbMockModule)
-      .overrideProvider(PGBOSS)
-      .useValue(pgboss)
-      .overrideProvider(QueueGateway)
-      .useValue(realQueueService)
       .overrideProvider(S3)
       .useValue(s3Mock)
       .overrideProvider(AgentVerseauClient)
@@ -274,12 +218,21 @@ describe('Dossier E2E - Real Queue Processing', () => {
         new ConfigService({
           ...process.env,
           DATABASE_URL: connectionUri,
+          DDL_SYNC: 'true',
+          QUEUE_PREFIX: '',
           MASA_API_KEY: 'private-token',
           // Exercise the injected scanner even when the local environment enables bypass.
           ANTIVIRUS_BYPASS: 'false',
         }),
       )
       .compile();
+
+    const pgboss = moduleFixture.get<PgBoss>(PGBOSS);
+    const work: PgBoss['work'] = pgboss.work.bind(pgboss);
+    // Keep the real queue and handler registration with a shorter polling interval.
+    jest
+      .spyOn(pgboss, 'work')
+      .mockImplementation((name, options, handler) => work(name, { ...options, pollingIntervalSeconds: 0.5 }, handler));
 
     app = moduleFixture.createNestApplication({ logger: false });
     app.use(cookieParser());
@@ -321,14 +274,6 @@ describe('Dossier E2E - Real Queue Processing', () => {
   });
 
   afterAll(async () => {
-    // Stop PgBoss gracefully
-    if (pgboss) {
-      try {
-        await pgboss.stop();
-      } catch (e) {
-        // Ignore stop errors during cleanup
-      }
-    }
     await app?.close();
   });
 
@@ -345,20 +290,17 @@ describe('Dossier E2E - Real Queue Processing', () => {
         return originalScan(...args);
       });
       const downloadSpy = jest.spyOn(s3Mock, 'download');
-      const legacyScanSpy = jest.spyOn(scanner, 'scan');
       let depotId!: string;
       try {
         depotId = await uploadXmlDepot(validXmlWithRights, 'stream-gate.xml');
         await waitFor(() => Promise.resolve(scanSpy.mock.calls.length > 0), { timeoutMs: 6000, pollIntervalMs: 50 });
         expect(downloadSpy).not.toHaveBeenCalled();
-        expect(legacyScanSpy).not.toHaveBeenCalled();
         expect(await getJobsForDepot(dataSource, QueueName.process_file, depotId)).toHaveLength(0);
         expect(await dataSource.getRepository(AntivirusAnalysisEntity).countBy({ depotId })).toBe(0);
       } finally {
         release();
         scanSpy.mockRestore();
         downloadSpy.mockRestore();
-        legacyScanSpy.mockRestore();
       }
       await waitForJobCompletion(dataSource, QueueName.process_file, depotId, { timeoutMs: 6000, pollIntervalMs: 100 });
       expect(await dataSource.getRepository(AntivirusAnalysisEntity).findOneBy({ depotId })).toMatchObject({
@@ -392,6 +334,60 @@ describe('Dossier E2E - Real Queue Processing', () => {
       }
     }, 12000);
 
+    it('rejects a pending dépôt through the dead-letter worker after an unexpected scan error exhausts retries', async () => {
+      const depot = await dataSource.getRepository(DepotEntity).save({
+        id: createTestDepotId('scan_exhausted'),
+        path: 'processing/scan-exhausted.xml',
+        nomOriginalFichier: 'scan-exhausted.xml',
+        tailleFichier: 7,
+        type: 'application/xml',
+        status: DepotStatus.EN_COURS_DE_TRAITEMENT,
+        step: DepotStep.PENDING,
+      });
+      s3Mock.seed(depot.path, '<root/>');
+      const downloadStream: S3['downloadStream'] = s3Mock.downloadStream.bind(s3Mock);
+      const downloadSpy = jest.spyOn(s3Mock, 'downloadStream').mockImplementation((key, signal) => {
+        if (key === depot.path) {
+          return Promise.reject(new Error('Storage unavailable'));
+        }
+        return downloadStream(key, signal);
+      });
+      try {
+        const queue = app.get<Queue>(QueueGateway);
+        const job = { depotId: depot.id, filePath: depot.path, utilisateur: { id: testUserId, nom: 'N', prenom: 'P' } };
+        const jobId = await queue.send(QueueName.antivirus_scan, job, {
+          retryLimit: 1,
+          retryDelay: 0,
+          retryBackoff: false,
+        });
+        expect(jobId).toBeTruthy();
+        const waitOptions = { timeoutMs: 6000, pollIntervalMs: 100 };
+        const scan = await waitForJobCompletion(dataSource, QueueName.antivirus_scan, depot.id, waitOptions);
+        expect(scan).toMatchObject({ status: 'failed', job: { id: jobId } });
+        const deadLetter = await waitForJobCompletion(
+          dataSource,
+          QueueName.antivirus_scan_failed,
+          depot.id,
+          waitOptions,
+        );
+        expect(deadLetter.status).toBe('completed');
+        expect(downloadSpy.mock.calls.filter(([key]) => key === depot.path)).toHaveLength(2);
+        expect(await findDepotOrFail(depot.id)).toMatchObject({
+          status: DepotStatus.REJETE,
+          step: DepotStep.CONTROLE_FAILED,
+          error: DepotError.ANTIVIRUS_RETRY_EXHAUSTED,
+        });
+        expect(await dataSource.getRepository(AntivirusAnalysisEntity).findOneBy({ depotId: depot.id })).toMatchObject({
+          status: AntivirusStatus.ERROR,
+          errorCode: 'SCANNER_JOB_EXHAUSTED',
+          retryable: false,
+        });
+        expect(await getJobsForDepot(dataSource, QueueName.process_file, depot.id)).toHaveLength(0);
+      } finally {
+        downloadSpy.mockRestore();
+      }
+    }, 15000);
+
     it('rolls back both the clean verdict and real SQL publication when a scan handoff fails', async () => {
       const depot = await dataSource.getRepository(DepotEntity).save({
         id: createTestDepotId('scan_handoff'),
@@ -422,11 +418,9 @@ describe('Dossier E2E - Real Queue Processing', () => {
         spy.mockRestore();
       }
       const scanner = app.get<AntivirusGateway>(AntivirusGateway);
-      const scanSpy = jest
-        .spyOn(scanner, 'scanStream')
-        .mockRejectedValueOnce(new AntivirusTransientError('BUSY', null));
+      const scanSpy = jest.spyOn(scanner, 'scanStream').mockResolvedValueOnce(scanFailure('BUSY', true));
       try {
-        await queue.send(QueueName.antivirus_scan, job, { retryLimit: 1, retryDelay: 0 });
+        await queue.send(QueueName.antivirus_scan, job, { retryLimit: 1, retryDelay: 0, retryBackoff: false });
         await waitForJobCompletion(dataSource, QueueName.antivirus_scan, depot.id, {
           timeoutMs: 6000,
           pollIntervalMs: 100,

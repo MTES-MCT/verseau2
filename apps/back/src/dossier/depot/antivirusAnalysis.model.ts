@@ -1,4 +1,4 @@
-import { AntivirusStatus } from '@lib/dossier';
+import { AntivirusStatus, canDownloadDepotXml } from '@lib/dossier';
 import type { AntivirusAnalysisEntity } from './antivirusAnalysis.entity';
 
 export type AntivirusAnalysisModel = Pick<
@@ -15,6 +15,13 @@ export type AntivirusAnalysisModel = Pick<
   | 'errorCode'
   | 'retryable'
 >;
+
+export function canDownloadAnalyzedXml(
+  filePath: string | undefined,
+  analysis: AntivirusAnalysisModel | undefined,
+): boolean {
+  return canDownloadDepotXml(analysis?.status) && (!filePath || analysis?.filePath === filePath);
+}
 
 /** Missing OR unloaded relations are never evidence of a completed clean scan. */
 export function normalizeAntivirusAnalysis(

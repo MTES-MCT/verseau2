@@ -153,4 +153,14 @@ describe('user and admin original XML HTTP download gates', () => {
       expect(response.text).toBe(downloaded.toString());
     }
   });
+
+  it('does not allow a verdict for another object to authorize the current XML', async () => {
+    const changedDepot = { ...depot, antivirusAnalysis: cleanAnalysis(depot.id, 'processing/old.xml', buffer) };
+    gateway.findDepotById.mockResolvedValue(changedDepot);
+    expect(mapDepotEntityToDepotDto(changedDepot).xmlDownloadAvailable).toBe(false);
+    for (const url of xmlRoutes) {
+      await request(app.getHttpServer()).get(url).expect(403);
+    }
+    expect(s3.download).not.toHaveBeenCalled();
+  });
 });

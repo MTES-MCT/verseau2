@@ -1,21 +1,19 @@
 import { createHash } from 'node:crypto';
-import { Readable, Transform } from 'node:stream';
+import { type Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import axios, { type AxiosInstance } from 'axios';
+import axios, { type AxiosInstance, type AxiosResponse } from 'axios';
 import {
   antivirusScanResponseSchema,
   antivirusScannerErrorCodeSchema,
   MAX_DEPOT_FILE_SIZE_BYTES,
-  type AntivirusScanResult,
+  type AntivirusScanResponse,
 } from '@lib/dossier';
-import type { AntivirusGateway } from './antivirus.gateway';
+import { scanFailure, type AntivirusGateway } from './antivirus.gateway';
 import type { AntivirusHttpConfig } from './antivirus.config';
-import {
-  AntivirusProtocolError,
-  AntivirusScanError,
-  AntivirusTransientError,
-  AntivirusUnscannableError,
-} from './antivirus.errors';
+
+const lengthMismatch = new Error('SCANNER_LENGTH_MISMATCH');
+const retryableStatuses = [408, 429, 500, 502, 503, 504];
+const retryableScannerCodes = ['BUSY', 'CLAMD_UNAVAILABLE', 'STALE_SIGNATURES', 'ENGINE_CHANGED', 'SCAN_TIMEOUT'];
 
 export class HttpAntivirusGateway implements AntivirusGateway {
   constructor(
@@ -23,27 +21,14 @@ export class HttpAntivirusGateway implements AntivirusGateway {
     private readonly client: AxiosInstance = axios.create(),
   ) {}
 
-  async scan(buffer: Buffer): Promise<AntivirusScanResult> {
-    const sha256 = createHash('sha256').update(buffer).digest('hex');
-    const stream = Readable.from(
-      (function* () {
-        // Views into the existing Buffer: no base64 encoding or second full-file copy.
-        for (let offset = 0; offset < buffer.length; offset += 64 * 1024) {
-          yield buffer.subarray(offset, offset + 64 * 1024);
-        }
-      })(),
-    );
-    return this.request(stream, buffer.length, () => sha256);
-  }
-
   async scanStream(
     source: Readable,
     size: number,
     deadline = AbortSignal.timeout(this.config.timeoutMs),
-  ): Promise<AntivirusScanResult> {
+  ): Promise<AntivirusScanResponse> {
     if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_DEPOT_FILE_SIZE_BYTES) {
       source.destroy();
-      throw new AntivirusUnscannableError('PAYLOAD_TOO_LARGE', null);
+      return { verdict: 'unscannable', errorCode: 'PAYLOAD_TOO_LARGE', retryable: false, sha256: null };
     }
     const hash = createHash('sha256');
     let bytes = 0;
@@ -52,7 +37,7 @@ export class HttpAntivirusGateway implements AntivirusGateway {
       transform(chunk: Buffer, _encoding, callback) {
         bytes += chunk.length;
         if (bytes > size) {
-          callback(new AntivirusProtocolError('SCANNER_LENGTH_MISMATCH', null));
+          callback(lengthMismatch);
           return;
         }
         hash.update(chunk);
@@ -60,7 +45,7 @@ export class HttpAntivirusGateway implements AntivirusGateway {
       },
       flush(callback) {
         if (bytes !== size) {
-          callback(new AntivirusProtocolError('SCANNER_LENGTH_MISMATCH', null));
+          callback(lengthMismatch);
           return;
         }
         sha256 = hash.digest('hex');
@@ -71,37 +56,7 @@ export class HttpAntivirusGateway implements AntivirusGateway {
     // An upstream error can precede the HTTP response. Observe it immediately.
     void upload.catch(() => {});
     try {
-      return await this.request(meter, size, () => sha256, deadline, upload);
-    } catch (error: unknown) {
-      if (meter.errored instanceof AntivirusScanError) {
-        throw meter.errored;
-      }
-      if (deadline.aborted) {
-        throw new AntivirusTransientError('SCANNER_TIMEOUT', sha256);
-      }
-      if (error instanceof AntivirusScanError && error.code !== 'SCANNER_REQUEST_FAILED') {
-        throw error;
-      }
-      if (source.errored) {
-        throw new AntivirusTransientError('SCANNER_SOURCE_FAILED', sha256);
-      }
-      throw error;
-    } finally {
-      source.destroy();
-      meter.destroy();
-      await upload.catch(() => {});
-    }
-  }
-
-  private async request(
-    stream: Readable,
-    size: number,
-    digest: () => string | null,
-    signal = AbortSignal.timeout(this.config.timeoutMs),
-    upload?: Promise<void>,
-  ): Promise<AntivirusScanResult> {
-    try {
-      const response = await this.client.post<unknown>(this.config.url, stream, {
+      const response = await this.client.post<unknown>(this.config.url, meter, {
         adapter: 'http',
         headers: {
           Authorization: `Bearer ${this.config.token}`,
@@ -109,7 +64,7 @@ export class HttpAntivirusGateway implements AntivirusGateway {
           'Content-Length': String(size),
           Accept: 'application/json',
         },
-        signal,
+        signal: deadline,
         maxRedirects: 0,
         proxy: false,
         maxBodyLength: Infinity,
@@ -118,95 +73,96 @@ export class HttpAntivirusGateway implements AntivirusGateway {
         validateStatus: () => true,
       });
       // A successful verdict must cover the complete upload, not an early HTTP response.
-      if (response.status === 200 && upload) {
+      if (response.status === 200) {
         await upload;
       }
-      const sha256 = digest();
-      const { status } = response;
-      const parsed = antivirusScanResponseSchema.safeParse(response.data);
-      if (parsed.success && parsed.data.sha256 != null && parsed.data.sha256 !== sha256) {
-        throw new AntivirusProtocolError('SCANNER_DIGEST_MISMATCH', sha256);
-      }
-      const remoteFailure =
-        parsed.success && (parsed.data.verdict === 'error' || parsed.data.verdict === 'unscannable')
-          ? { ...parsed.data, sha256 }
-          : undefined;
-      if (remoteFailure && !antivirusScannerErrorCodeSchema.safeParse(remoteFailure.errorCode).success) {
-        throw new AntivirusProtocolError('SCANNER_INVALID_RESPONSE', sha256);
-      }
-      if (
-        remoteFailure?.retryable &&
-        !['BUSY', 'CLAMD_UNAVAILABLE', 'STALE_SIGNATURES', 'ENGINE_CHANGED', 'SCAN_TIMEOUT'].includes(
-          remoteFailure.errorCode,
-        )
-      ) {
-        // Only explicitly transient conditions may consume the caller's bounded retry budget.
-        throw new AntivirusProtocolError(remoteFailure.errorCode, sha256, { ...remoteFailure, retryable: false });
-      }
-      if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504 || status === 408) {
-        if (remoteFailure && !remoteFailure.retryable) {
-          throw new AntivirusProtocolError(remoteFailure.errorCode, sha256, remoteFailure);
-        }
-        const code = status === 429 || status === 503 ? 'SCANNER_BUSY_OR_UNAVAILABLE' : 'SCANNER_UNAVAILABLE';
-        throw new AntivirusTransientError(
-          remoteFailure?.errorCode ?? (status === 504 || status === 408 ? 'SCANNER_TIMEOUT' : code),
-          sha256,
-          remoteFailure,
-        );
-      }
-      if (status === 413) {
-        const failure = remoteFailure
-          ? { ...remoteFailure, verdict: 'unscannable' as const, retryable: false as const }
-          : undefined;
-        throw new AntivirusUnscannableError(remoteFailure?.errorCode ?? `SCANNER_HTTP_${status}`, sha256, failure);
-      }
-      if (status !== 200) {
-        const failure = remoteFailure ? { ...remoteFailure, retryable: false as const } : undefined;
-        throw new AntivirusProtocolError(remoteFailure?.errorCode ?? `SCANNER_HTTP_${status}`, sha256, failure);
-      }
-      if (!parsed.success || !/^application\/json(?:\s*;|$)/i.test(String(response.headers['content-type'] ?? ''))) {
-        throw new AntivirusProtocolError('SCANNER_INVALID_RESPONSE', sha256);
-      }
-      const result = parsed.data;
-      if (result.verdict === 'unscannable') {
-        if (!['SCAN_LIMIT_EXCEEDED', 'ENCRYPTED_CONTENT'].includes(result.errorCode)) {
-          throw new AntivirusProtocolError('SCANNER_INVALID_RESPONSE', sha256);
-        }
-        throw new AntivirusUnscannableError(result.errorCode, sha256, { ...result, sha256 });
-      }
-      if (result.verdict === 'error') {
-        // Contract errors use non-2xx. An error disguised as HTTP 200 is a protocol failure.
-        throw new AntivirusProtocolError('SCANNER_UNEXPECTED_ERROR_STATUS', sha256);
-      }
-      if (result.verdict === 'infected' && result.detection?.startsWith('Heuristics.Limits.Exceeded')) {
-        throw new AntivirusUnscannableError('SCAN_LIMIT_EXCEEDED', sha256, {
-          ...result,
-          verdict: 'unscannable',
-          errorCode: 'SCAN_LIMIT_EXCEEDED',
-          retryable: false,
-        });
-      }
-      return result;
+      deadline.throwIfAborted();
+      return this.readVerdict(response, sha256);
     } catch (error: unknown) {
-      if (error instanceof AntivirusScanError) {
-        throw error;
+      if (meter.errored === lengthMismatch) {
+        return scanFailure(lengthMismatch.message);
       }
-      const sha256 = digest();
+      if (deadline.aborted) {
+        return scanFailure('SCANNER_TIMEOUT', true, sha256);
+      }
+      if (source.errored) {
+        return scanFailure('SCANNER_SOURCE_FAILED', true, sha256);
+      }
+      // Axios errors can carry the token and request body. Return only known codes.
       if (axios.isAxiosError(error)) {
         if (['ECONNABORTED', 'ETIMEDOUT', 'ERR_CANCELED'].includes(error.code ?? '')) {
-          throw new AntivirusTransientError('SCANNER_TIMEOUT', sha256);
+          return scanFailure('SCANNER_TIMEOUT', true, sha256);
         }
         if (
           ['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'ENETUNREACH', 'EHOSTUNREACH'].includes(
             error.code ?? '',
           )
         ) {
-          throw new AntivirusTransientError('SCANNER_UNAVAILABLE', sha256);
+          return scanFailure('SCANNER_UNAVAILABLE', true, sha256);
         }
       }
-      throw new AntivirusProtocolError('SCANNER_REQUEST_FAILED', sha256);
+      return scanFailure('SCANNER_REQUEST_FAILED', false, sha256);
     } finally {
-      stream.destroy();
+      source.destroy();
+      meter.destroy();
+      await upload.catch(() => {});
     }
+  }
+
+  private readVerdict({ status, data, headers }: AxiosResponse<unknown>, sha256: string | null): AntivirusScanResponse {
+    const parsed = antivirusScanResponseSchema.safeParse(data);
+    const result = parsed.success ? parsed.data : undefined;
+    if (result?.sha256 != null && result.sha256 !== sha256) {
+      return scanFailure('SCANNER_DIGEST_MISMATCH', false, sha256);
+    }
+
+    const failure =
+      result?.verdict === 'error' || result?.verdict === 'unscannable' ? { ...result, sha256 } : undefined;
+    if (failure && !antivirusScannerErrorCodeSchema.safeParse(failure.errorCode).success) {
+      return scanFailure('SCANNER_INVALID_RESPONSE', false, sha256);
+    }
+    if (failure?.retryable && !retryableScannerCodes.includes(failure.errorCode)) {
+      return { ...failure, retryable: false };
+    }
+
+    if (status === 413) {
+      return {
+        ...failure,
+        verdict: 'unscannable',
+        errorCode: failure?.errorCode ?? 'SCANNER_HTTP_413',
+        retryable: false,
+        sha256,
+      };
+    }
+    if (status !== 200) {
+      const retryable = retryableStatuses.includes(status);
+      if (failure) {
+        return retryable ? failure : { ...failure, retryable: false };
+      }
+      if (status === 408 || status === 504) {
+        return scanFailure('SCANNER_TIMEOUT', true, sha256);
+      }
+      if (retryable) {
+        const code = status === 429 || status === 503 ? 'SCANNER_BUSY_OR_UNAVAILABLE' : 'SCANNER_UNAVAILABLE';
+        return scanFailure(code, true, sha256);
+      }
+      return scanFailure(`SCANNER_HTTP_${status}`, false, sha256);
+    }
+    if (!result || !/^application\/json(?:\s*;|$)/i.test(String(headers['content-type'] ?? ''))) {
+      return scanFailure('SCANNER_INVALID_RESPONSE', false, sha256);
+    }
+    if (result.verdict === 'error') {
+      return scanFailure('SCANNER_UNEXPECTED_ERROR_STATUS', false, sha256);
+    }
+    if (result.verdict === 'unscannable') {
+      return ['SCAN_LIMIT_EXCEEDED', 'ENCRYPTED_CONTENT'].includes(result.errorCode)
+        ? { ...result, sha256 }
+        : scanFailure('SCANNER_INVALID_RESPONSE', false, sha256);
+    }
+    if (result.verdict === 'infected' && result.detection?.startsWith('Heuristics.Limits.Exceeded')) {
+      const { detection: _detection, ...metadata } = result;
+      return { ...metadata, verdict: 'unscannable', errorCode: 'SCAN_LIMIT_EXCEEDED' };
+    }
+    return result;
   }
 }

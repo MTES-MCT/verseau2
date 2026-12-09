@@ -51,7 +51,8 @@ describe('HttpAntivirusGateway.scanStream', () => {
     'fails closed for invalid streaming verdict %j',
     async (override) => {
       const { gateway } = setup(override);
-      await expect(gateway.scanStream(Readable.from([content]), content.length)).rejects.toMatchObject({
+      await expect(gateway.scanStream(Readable.from([content]), content.length)).resolves.toMatchObject({
+        verdict: 'error',
         retryable: false,
       });
     },
@@ -60,7 +61,7 @@ describe('HttpAntivirusGateway.scanStream', () => {
   it.each([content.length - 1, content.length + 1])('rejects a length mismatch against %s bytes', async (size) => {
     const { gateway } = setup();
     const source = Readable.from([content]);
-    await expect(gateway.scanStream(source, size)).rejects.toMatchObject({ code: 'SCANNER_LENGTH_MISMATCH' });
+    await expect(gateway.scanStream(source, size)).resolves.toMatchObject({ errorCode: 'SCANNER_LENGTH_MISMATCH' });
     expect(source.destroyed).toBe(true);
   });
 
@@ -69,8 +70,8 @@ describe('HttpAntivirusGateway.scanStream', () => {
     async (size) => {
       const { client, gateway } = setup();
       const source = Readable.from([content]);
-      await expect(gateway.scanStream(source, size)).rejects.toMatchObject({
-        code: 'PAYLOAD_TOO_LARGE',
+      await expect(gateway.scanStream(source, size)).resolves.toMatchObject({
+        errorCode: 'PAYLOAD_TOO_LARGE',
         retryable: false,
       });
       expect(client.post).not.toHaveBeenCalled();
@@ -101,10 +102,10 @@ describe('HttpAntivirusGateway.scanStream', () => {
       };
     });
     const gateway = new HttpAntivirusGateway(config, client);
-    await expect(gateway.scanStream(source, size)).rejects.toMatchObject({
-      code: 'BUSY',
+    await expect(gateway.scanStream(source, size)).resolves.toMatchObject({
+      errorCode: 'BUSY',
       retryable: true,
-      failure: { sha256: null },
+      sha256: null,
     });
     expect(source.destroyed).toBe(true);
   });
@@ -113,8 +114,8 @@ describe('HttpAntivirusGateway.scanStream', () => {
     const { gateway, client } = setup();
     const source = new Readable({ read() {} });
     client.post.mockRejectedValue(new AxiosError('secret-token-sentinel file.xml', 'ECONNREFUSED'));
-    await expect(gateway.scanStream(source, content.length)).rejects.toMatchObject({
-      code: 'SCANNER_UNAVAILABLE',
+    await expect(gateway.scanStream(source, content.length)).resolves.toMatchObject({
+      errorCode: 'SCANNER_UNAVAILABLE',
       retryable: true,
     });
     expect(source.destroyed).toBe(true);
@@ -129,8 +130,8 @@ describe('HttpAntivirusGateway.scanStream', () => {
       headers: { 'content-type': 'application/json' },
     });
     const gateway = new HttpAntivirusGateway({ ...config, timeoutMs: 30 }, client);
-    await expect(gateway.scanStream(source, content.length)).rejects.toMatchObject({
-      code: 'SCANNER_TIMEOUT',
+    await expect(gateway.scanStream(source, content.length)).resolves.toMatchObject({
+      errorCode: 'SCANNER_TIMEOUT',
       retryable: true,
     });
     expect(source.destroyed).toBe(true);
@@ -142,7 +143,7 @@ describe('HttpAntivirusGateway.scanStream', () => {
     const { gateway, client } = setup();
     const result = gateway.scanStream(source, content.length, controller.signal);
     controller.abort();
-    await expect(result).rejects.toMatchObject({ code: 'SCANNER_TIMEOUT', retryable: true });
+    await expect(result).resolves.toMatchObject({ errorCode: 'SCANNER_TIMEOUT', retryable: true });
     expect(client.post).toHaveBeenCalledWith(
       config.url,
       expect.any(Readable),
@@ -158,10 +159,10 @@ describe('HttpAntivirusGateway.scanStream', () => {
         this.destroy(new Error('private-content secret-token-sentinel file.xml'));
       },
     });
-    const error: unknown = await gateway.scanStream(source, content.length).catch((failure: unknown) => failure);
-    expect(error).toMatchObject({ code: 'SCANNER_SOURCE_FAILED', retryable: true, failure: { sha256: null } });
+    const error = await gateway.scanStream(source, content.length);
+    expect(error).toMatchObject({ errorCode: 'SCANNER_SOURCE_FAILED', retryable: true, sha256: null });
     expect(error).not.toHaveProperty('cause');
-    expect(String(error)).not.toMatch(/private-content|secret-token-sentinel|file\.xml/);
+    expect(JSON.stringify(error)).not.toMatch(/private-content|secret-token-sentinel|file\.xml/);
   });
 
   describe('real HTTP transport', () => {
@@ -241,7 +242,7 @@ describe('HttpAntivirusGateway.scanStream', () => {
         },
       });
       const gateway = new HttpAntivirusGateway({ ...config, url });
-      await expect(gateway.scanStream(source, size)).rejects.toMatchObject({ code: 'BUSY', retryable: true });
+      await expect(gateway.scanStream(source, size)).resolves.toMatchObject({ errorCode: 'BUSY', retryable: true });
       expect(source.destroyed).toBe(true);
       expect(produced).toBeLessThan(size);
     });

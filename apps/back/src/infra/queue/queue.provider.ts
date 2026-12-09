@@ -40,7 +40,6 @@ export function resolvePgBossConnectionTimeoutMillis(configService: ConfigServic
 }
 
 const queueOptions: Partial<Record<QueueName, QueueOptions>> = {
-  [QueueName.antivirus_scan]: antivirusScanOptions(),
   [QueueName.antivirus_scan_failed]: {
     expireInSeconds: 60,
     retryLimit: 3,
@@ -63,16 +62,13 @@ const queueOptions: Partial<Record<QueueName, QueueOptions>> = {
  * Create and initialize all required queues
  */
 async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: string): Promise<void> {
-  // pg-boss validates the dead-letter destination at queue creation/update time.
   const antivirusDeadLetter = resolveQueueName(QueueName.antivirus_scan_failed, prefix);
-  await boss.createQueue(antivirusDeadLetter, queueOptions[QueueName.antivirus_scan_failed]);
-  const queueNames = Object.values(QueueName);
-  const createQueuePromises = queueNames.map(async (queueName) => {
+  const initializeQueue = async (queueName: QueueName) => {
     try {
       const resolvedName = resolveQueueName(queueName, prefix);
       const options =
         queueName === QueueName.antivirus_scan
-          ? { ...queueOptions[queueName], deadLetter: antivirusDeadLetter }
+          ? { ...antivirusScanOptions(), deadLetter: antivirusDeadLetter }
           : queueOptions[queueName];
       await boss.createQueue(resolvedName, options);
 
@@ -87,9 +83,15 @@ async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: st
       logger.error(`Failed to create queue "${queueName}"`, getQueueErrorDetails(error));
       throw error; // Fail-fast: prevent bootstrap with incomplete queue setup
     }
-  });
+  };
 
-  await Promise.all(createQueuePromises);
+  // pg-boss validates the dead-letter destination at queue creation/update time.
+  await initializeQueue(QueueName.antivirus_scan_failed);
+  await Promise.all(
+    Object.values(QueueName)
+      .filter((name) => name !== QueueName.antivirus_scan_failed)
+      .map(initializeQueue),
+  );
 }
 
 export const queueProvider = {

@@ -22,18 +22,20 @@ test('the Scalingo boot hook refreshes stale signatures before clamd starts', { 
   const freshclamConfig = 'DatabaseDirectory /app/clamav/data\nNotifyClamd /app/clamav/conf/clamd.conf\n';
   await writeFile(join(configDir, 'freshclam.conf'), freshclamConfig);
   await writeFile(join(configDir, 'clamd.conf'), 'DatabaseDirectory /app/clamav/data\nLocalSocket /app/clamav/run/clamd.sock\n');
-  await writeFile(join(profileDir, '010-clamav.sh'), 'current_process_type="${CONTAINER%-*}"\n');
+  await writeFile(join(profileDir, '010-clamav.sh'), `current_process_type="$( echo "\${CONTAINER}" | rev | cut -d'-' -f2- | rev )"\n`);
   await writeFile(join(binDir, 'clamscan'), '#!/bin/sh\nprintf "%s\\n" "$CLAMSCAN_VERSION"\n', { mode: 0o755 });
   await writeFile(join(binDir, 'freshclam'), '#!/bin/sh\nprintf "freshclam %s\\n" "$*"\nexit "$REFRESH_EXIT"\n', { mode: 0o755 });
 
   await configure(root);
+  assert.equal(await readFile(join(profileDir, '010-clamav.sh'), 'utf8'), 'current_process_type="${CONTAINER%-*}"\n');
   assert.equal(await readFile(join(configDir, 'freshclam.conf'), 'utf8'), freshclamConfig);
   assert.doesNotMatch(await readFile(join(configDir, 'freshclam-startup.conf'), 'utf8'), /NotifyClamd/);
 
   function boot(version: string, extraEnv: NodeJS.ProcessEnv = {}) {
-    const result = spawnSync('bash', ['-eu', '-c', `
-      source "$HOME/.profile.d/005-antivirus-timezone.sh"
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-eu', '-c', `
+      source "$HOME/.profile.d/010-clamav.sh"
       source "$HOME/.profile.d/015-antivirus-signatures.sh"
+      test "$TZ" = UTC
       printf 'clamd starts\\n'
     `], {
       encoding: 'utf8',
@@ -42,6 +44,7 @@ test('the Scalingo boot hook refreshes stale signatures before clamd starts', { 
         PATH: `${binDir}:${process.env.PATH}`,
         CONTAINER: 'scanner-1',
         CLAMAV_START: '0',
+        TZ: 'Europe/Paris',
         CLAMSCAN_VERSION: version,
         REFRESH_EXIT: '0',
         ...extraEnv,
@@ -53,6 +56,7 @@ test('the Scalingo boot hook refreshes stale signatures before clamd starts', { 
 
   assert.equal(boot(clamscanVersion(24)).stdout, 'clamd starts\n');
   assert.equal(boot(clamscanVersion(72), { CONTAINER: 'web-1' }).stdout, 'clamd starts\n');
+  assert.equal(boot(clamscanVersion(72), { CLAMAV_START: '1' }).stdout, 'clamd starts\n');
   const refreshed = boot(clamscanVersion(72));
   assert.equal(refreshed.stderr, '');
   assert.match(refreshed.stdout, /freshclam --stdout --config-file=.*freshclam-startup\.conf\n.*"finished".*\nclamd starts\n$/);

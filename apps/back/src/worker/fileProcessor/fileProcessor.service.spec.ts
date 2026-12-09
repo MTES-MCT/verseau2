@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/unbound-method */
 import { createMock } from '@golevelup/ts-jest';
-import { ControleSandreStatus, ControleStatus, DepotStatus, DepotStep, EtapeMetier } from '@lib/dossier';
+import { DepotStatus, DepotStep } from '@lib/dossier';
 import { DepotService } from '@dossier/depot/depot.service';
 import { DroitsDepotService } from '@dossier/depot/droitsDepot.service';
 import { DepotError, DepotRightsException } from '@dossier/depot/depotError';
@@ -25,6 +25,7 @@ describe('FileProcessorService', () => {
     const queue = createMock<Queue>();
     queue.send.mockResolvedValue('job-id');
     const depots = createMock<DepotService>();
+    depots.startFileProcessing.mockResolvedValue(true);
     const s3 = createMock<S3>();
     s3.download.mockResolvedValue(buffer);
     const rights = createMock<DroitsDepotService>();
@@ -41,13 +42,7 @@ describe('FileProcessorService', () => {
   it('marks the depot in progress before downloading and dispatches only business controls', async () => {
     const s = setup();
     s.s3.download.mockImplementation(() => {
-      expect(s.depots.update).toHaveBeenCalledWith(job.depotId, {
-        status: DepotStatus.EN_COURS_DE_TRAITEMENT,
-        step: DepotStep.CONTROLE_IN_PROGRESS,
-        etapeMetier: EtapeMetier.CONTROLE_REFERENTIEL,
-        controleStatus: ControleStatus.PENDING,
-        controleSandreStatus: ControleSandreStatus.PENDING,
-      });
+      expect(s.depots.startFileProcessing).toHaveBeenCalledWith(job.depotId, job.filePath);
       return Promise.resolve(buffer);
     });
 
@@ -63,7 +58,16 @@ describe('FileProcessorService', () => {
       depotId: job.depotId,
       filePath: job.filePath,
     });
-    expect(s.depots.update).toHaveBeenCalledTimes(1);
+    expect(s.depots.update).not.toHaveBeenCalled();
+  });
+
+  it('does not read or parse a file if its handoff was invalidated before processing began', async () => {
+    const s = setup();
+    s.depots.startFileProcessing.mockResolvedValue(false);
+    await s.service.process(job);
+    expect(s.s3.download).not.toHaveBeenCalled();
+    expect(parser.parseScenarioAssainissementXml).not.toHaveBeenCalled();
+    expect(s.queue.send).not.toHaveBeenCalled();
   });
 
   it('deduplicates ouvrage and collection-system codes before checking rights', async () => {

@@ -1,15 +1,15 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { DEFAULT_SIGNATURE_MAX_AGE_HOURS, SIGNATURE_MAX_AGE_HOURS_LIMIT } from '../src/config.ts';
-import { CLAMD_MAX_SCAN_TIME_MS } from '../src/contract.ts';
+import { CLAMD_MAX_SCAN_TIME_MS, MAX_BYTES } from '../src/contract.ts';
 
 // scalingo-postbuild runs in the selected PROJECT_DIR build directory, after
 // the preceding ClamAV buildpack generated these files, before profile.d starts
 // daemons at runtime. Do not use CLAMD_CONFIG_FILE (it points to runtime /app).
-export const policy = {
-  StreamMaxLength: '73400320',
-  MaxFileSize: '73400320',
-  MaxScanSize: '73400320',
+const policy = {
+  StreamMaxLength: String(MAX_BYTES),
+  MaxFileSize: String(MAX_BYTES),
+  MaxScanSize: String(MAX_BYTES),
   MaxRecursion: '10',
   MaxFiles: '1000',
   MaxScanTime: String(CLAMD_MAX_SCAN_TIME_MS),
@@ -31,22 +31,12 @@ export const policy = {
   Debug: 'no',
 };
 
-export function applyPolicy(original) {
-  const keys = new Set(Object.keys(policy));
-  const lines = original.split('\n').filter(line => !keys.has(line.trim().split(/\s+/)[0]));
-  return `${lines.join('\n').trimEnd()}\n${Object.entries(policy).map(([key, value]) => `${key} ${value}`).join('\n')}\n`;
-}
-
-export function fixProcessTypeDetection(original) {
-  // Scalingo's runtime stack may not provide rev. Strip only the final index,
-  // preserving hyphenated process types such as one-off.
-  const upstream = 'current_process_type="$( echo "${CONTAINER}" | rev | cut -d\'-\' -f2- | rev )"';
-  const replacement = 'current_process_type="${CONTAINER%-*}"';
-  if (original.split('\n').includes(replacement)) return original;
-  if (!original.split('\n').includes(upstream)) {
-    throw new Error('Unexpected ClamAV process-type detection: review upstream buildpack changes');
-  }
-  return original.replace(upstream, replacement);
+function applyPolicy(original) {
+  const preserved = original.split('\n')
+    .filter(line => !Object.hasOwn(policy, line.trim().split(/\s+/)[0]))
+    .join('\n').trimEnd();
+  const overrides = Object.entries(policy).map(([key, value]) => `${key} ${value}`);
+  return [preserved, ...overrides, ''].join('\n');
 }
 
 export async function configure(root = process.cwd()) {
@@ -58,7 +48,14 @@ export async function configure(root = process.cwd()) {
     throw new Error('Unexpected generated ClamAV configuration: review upstream buildpack changes');
   }
   const profile = resolve(root, '.profile.d/010-clamav.sh');
-  const startup = fixProcessTypeDetection(await readFile(profile, 'utf8'));
+  const startup = await readFile(profile, 'utf8');
+  // Older builds called rev, which may be absent from the runtime stack.
+  const oldProcessType = 'current_process_type="$( echo "${CONTAINER}" | rev | cut -d\'-\' -f2- | rev )"';
+  const currentProcessType = 'current_process_type="${CONTAINER%-*}"';
+  const compatibleStartup = startup.replace(oldProcessType, currentProcessType);
+  if (!compatibleStartup.split('\n').includes(currentProcessType)) {
+    throw new Error('Unexpected ClamAV process-type detection: review upstream buildpack changes');
+  }
   const freshclam = await readFile(resolve(root, 'clamav/conf/freshclam.conf'), 'utf8');
   const notifyClamd = /^NotifyClamd[ \t]+\/app\/clamav\/conf\/clamd\.conf[ \t]*$/m;
   if (!/^DatabaseDirectory[ \t]+\/app\/clamav\/data[ \t]*$/m.test(freshclam) || !notifyClamd.test(freshclam)) {
@@ -70,9 +67,9 @@ export async function configure(root = process.cwd()) {
     .replace('@DEFAULT_SIGNATURE_MAX_AGE_HOURS@', String(DEFAULT_SIGNATURE_MAX_AGE_HOURS))
     .replace('@SIGNATURE_MAX_AGE_HOURS_LIMIT@', String(SIGNATURE_MAX_AGE_HOURS_LIMIT)));
   await writeFile(conf, applyPolicy(original));
-  await writeFile(profile, startup);
-  // VERSION's date uses the daemon timezone. This runs BEFORE 020-clamd.sh.
-  await writeFile(resolve(root, '.profile.d/005-antivirus-timezone.sh'), 'export TZ=UTC\n');
+  if (compatibleStartup !== startup) {
+    await writeFile(profile, compatibleStartup);
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {

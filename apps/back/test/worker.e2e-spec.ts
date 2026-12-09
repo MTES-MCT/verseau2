@@ -7,10 +7,9 @@ import { DepotEntity } from '@dossier/depot/depot.entity';
 import { AntivirusAnalysisEntity } from '@dossier/depot/antivirusAnalysis.entity';
 import { DepotAntivirusGateway } from '@dossier/depot/depotAntivirus.gateway';
 import { DepotAntivirusRepository } from '@dossier/depot/depotAntivirus.repository';
-import { DepotUploadGateway } from '@dossier/depot/depotUpload.gateway';
-import { DepotUploadRepository } from '@dossier/depot/depotUpload.repository';
 import { AntivirusGateway } from '@infra/antivirus/antivirus.gateway';
 import { MockAntivirusGateway } from '@infra/antivirus/antivirus.mock';
+import { cleanScan } from './fixtures/antivirus';
 import { DepotService } from '@dossier/depot/depot.service';
 import { DepotRepository } from '@dossier/depot/depot.repository';
 import { DepotGateway } from '@dossier/depot/depot.gateway';
@@ -115,7 +114,6 @@ describe('Worker Service (e2e)', () => {
         { provide: ConfigService, useValue: new ConfigService({ ANTIVIRUS_BYPASS: 'false' }) },
         { provide: AntivirusGateway, useClass: MockAntivirusGateway },
         { provide: DepotAntivirusGateway, useClass: DepotAntivirusRepository },
-        { provide: DepotUploadGateway, useClass: DepotUploadRepository },
         SftpAgentVerseauProcessorService,
         DiffusionRapportProcessorService,
         RapportPdfGeneratorService,
@@ -261,6 +259,49 @@ describe('Worker Service (e2e)', () => {
       await fileProcessorService.process(job);
       expect(queueMock.jobs).toEqual([expect.objectContaining({ name: QueueName.controle_metier })]);
       expect(await dataSource.getRepository(AntivirusAnalysisEntity).countBy({ depotId: depot.id })).toBe(1);
+    });
+
+    it('does not parse an already queued object quarantined before process_file starts', async () => {
+      const path = 'processing/quarantined-after-handoff.xml';
+      const depot = await dataSource.getRepository(DepotEntity).save({
+        id: 'dep_quarantined_after_handoff',
+        path,
+        nomOriginalFichier: 'file.xml',
+        type: 'application/xml',
+        tailleFichier: 7,
+        status: DepotStatus.EN_COURS_DE_TRAITEMENT,
+        step: DepotStep.PENDING,
+      });
+      s3Mock.seed(path, '<root/>');
+      queueMock.reset();
+      const job = {
+        depotId: depot.id,
+        filePath: path,
+        utilisateur: { id: 'user_001', nom: 'Test', prenom: 'User' },
+      };
+      await app.get(AntivirusProcessorService).process(job);
+      expect(queueMock.jobs).toEqual([expect.objectContaining({ name: QueueName.process_file })]);
+
+      await app
+        .get<DepotAntivirusGateway>(DepotAntivirusGateway)
+        .finishScan(
+          job,
+          { ...cleanScan(Buffer.from('<root/>')), verdict: 'infected', detection: 'Eicar-Test-Signature' },
+          'retry',
+        );
+      const download = jest.spyOn(s3Mock, 'download');
+      try {
+        await fileProcessorService.process(job);
+        expect(download).not.toHaveBeenCalled();
+        expect(queueMock.jobs).toHaveLength(1);
+        expect(await app.get(DepotService).findById(depot.id)).toMatchObject({
+          status: DepotStatus.REJETE,
+          step: DepotStep.CONTROLE_FAILED,
+          antivirusAnalysis: { status: 'infected' },
+        });
+      } finally {
+        download.mockRestore();
+      }
     });
 
     it('rejects the depot and preserves clean evidence when business-control enqueue fails', async () => {

@@ -26,10 +26,9 @@ export class DepotUploadRepository implements DepotUploadGateway {
           return depot ? mapDepotEntityToModel(depot) : null;
         },
         save: async (depot) => {
-          const data = Object.fromEntries(Object.entries(depot).filter(([key]) => key !== 'antivirusAnalysis'));
-          const saved = await repository.save(repository.create(data));
-          saved.antivirusAnalysis = await manager.findOne(AntivirusAnalysisEntity, { where: { depotId: saved.id } });
-          return mapDepotEntityToModel(saved);
+          const { antivirusAnalysis, ...data } = depot;
+          const saved = mapDepotEntityToModel(await repository.save(repository.create(data)));
+          return { ...saved, antivirusAnalysis };
         },
         send: async (name, data, options) => {
           const id = await this.queue.send(name, data, {

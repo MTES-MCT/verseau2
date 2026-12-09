@@ -2,476 +2,190 @@
 import { createMock } from '@golevelup/ts-jest';
 import { Readable } from 'node:stream';
 import { ConfigService } from '@nestjs/config';
-import { DepotService } from '@dossier/depot/depot.service';
+import { DepotGateway } from '@dossier/depot/depot.gateway';
 import type { DepotModel } from '@dossier/depot/depot.model';
 import { DepotAntivirusGateway } from '@dossier/depot/depotAntivirus.gateway';
-import { DepotUploadGateway, DepotUploadTransaction } from '@dossier/depot/depotUpload.gateway';
-import { DroitsDepotService } from '@dossier/depot/droitsDepot.service';
-import { DepotError } from '@dossier/depot/depotError';
-import { AntivirusStatus, DepotStatus, DepotStep, isAntivirusAccepted } from '@lib/dossier';
+import { AntivirusStatus, DepotStatus, DepotStep } from '@lib/dossier';
 import { S3 } from '@infra/s3/s3';
-import { AntivirusGateway } from '@infra/antivirus/antivirus.gateway';
-import {
-  AntivirusTransientError,
-  AntivirusUnscannableError,
-  AntivirusProtocolError,
-} from '@infra/antivirus/antivirus.errors';
-import { QueueName } from '@queue/queue';
+import { AntivirusGateway, scanFailure } from '@infra/antivirus/antivirus.gateway';
 import { AntivirusProcessorService } from './antivirusProcessor.service';
 import { cleanAnalysis, cleanScan } from '../../../test/fixtures/antivirus';
-import * as parser from '@lib/parser';
 
-const copyDepot = (depot: DepotModel): DepotModel => ({
-  ...depot,
-  stepHistory: [...(depot.stepHistory ?? [])],
-  antivirusAnalysis: depot.antivirusAnalysis ? { ...depot.antivirusAnalysis } : undefined,
-});
-
-jest.mock('@lib/parser', () => {
-  const actual = jest.requireActual<typeof import('@lib/parser')>('@lib/parser');
-  return { ...actual, parseScenarioAssainissementXml: jest.fn(actual.parseScenarioAssainissementXml) };
-});
-
-describe('AntivirusProcessorService streaming lifecycle', () => {
+describe('AntivirusProcessorService', () => {
   const job = { depotId: 'dep_1', filePath: 'depots/dep_1/file.xml', utilisateur: { id: 'u1', nom: 'N', prenom: 'P' } };
   const buffer = Buffer.from('<root/>');
   const retry = { retryCount: 0, retryLimit: 3 };
 
   function setup(bypass = 'false', timeoutMs = 150_000) {
-    let depot = {
+    const depot = {
       id: job.depotId,
       path: job.filePath,
       status: DepotStatus.EN_COURS_DE_TRAITEMENT,
       step: DepotStep.PENDING,
-      stepHistory: [DepotStep.PENDING],
     } as DepotModel;
-    const depots = createMock<DepotService>();
-    depots.findById.mockImplementation(() => Promise.resolve(copyDepot(depot)));
+    const depots = createMock<DepotGateway>();
+    depots.findDepotById.mockResolvedValue(depot);
     const scanner = createMock<AntivirusGateway>();
     scanner.scanStream.mockResolvedValue(cleanScan(buffer));
     const evidence = createMock<DepotAntivirusGateway>();
-    evidence.recordScan.mockImplementation((_id, response, path) => {
-      const statuses = {
-        clean: AntivirusStatus.CLEAN,
-        infected: AntivirusStatus.INFECTED,
-        error: AntivirusStatus.ERROR,
-        unscannable: AntivirusStatus.ERROR,
-      };
-      depot.antivirusAnalysis = {
-        ...cleanAnalysis(job.depotId, path, buffer),
-        status: statuses[response.verdict],
-        errorCode: response.errorCode ?? null,
-        retryable: response.retryable,
-      };
-      return Promise.resolve(copyDepot(depot));
-    });
+    evidence.finishScan.mockResolvedValue(undefined);
     const s3 = createMock<S3>();
-    const streams: Readable[] = [];
-    s3.downloadStream.mockImplementation(() => {
-      const stream = Readable.from([buffer]);
-      streams.push(stream);
-      return Promise.resolve({ stream, size: buffer.length });
-    });
-    const rights = createMock<DroitsDepotService>();
-    const tx = createMock<DepotUploadTransaction>();
-    tx.findForUpdate.mockImplementation(() => Promise.resolve(copyDepot(depot)));
-    tx.save.mockImplementation((next) => {
-      depot = copyDepot(next);
-      return Promise.resolve(copyDepot(depot));
-    });
-    tx.send.mockResolvedValue('follow-up');
-    const lifecycle = createMock<DepotUploadGateway>();
-    lifecycle.transaction.mockImplementation(async (operation) => {
-      const snapshot = copyDepot(depot);
-      try {
-        return await operation(tx);
-      } catch (error) {
-        depot = snapshot;
-        throw error;
-      }
-    });
-    evidence.completeScan.mockImplementation(async (data, response) => {
-      const snapshot = copyDepot(depot);
-      try {
-        const alreadyAccepted = isAntivirusAccepted(depot.antivirusAnalysis?.status);
-        let saved: DepotModel | null;
-        if (response?.verdict === 'ignored') {
-          depot.antivirusAnalysis = {
-            ...cleanAnalysis(data.depotId, data.filePath, buffer),
-            status: AntivirusStatus.IGNORED,
-          };
-          saved = copyDepot(depot);
-        } else {
-          saved = response ? await evidence.recordScan(data.depotId, response, data.filePath) : copyDepot(depot);
-        }
-        if (isAntivirusAccepted(saved?.antivirusAnalysis?.status) && !alreadyAccepted) {
-          await tx.send(QueueName.process_file, data);
-        }
-        return saved;
-      } catch (error) {
-        depot = snapshot;
-        throw error;
-      }
-    });
+    const source = Readable.from([buffer]);
+    s3.downloadStream.mockResolvedValue({ stream: source, size: buffer.length });
     const config = new ConfigService({ ANTIVIRUS_BYPASS: bypass, ANTIVIRUS_TIMEOUT_MS: timeoutMs });
-    const service = new AntivirusProcessorService(depots, s3, scanner, evidence, lifecycle, config);
-    return {
-      service,
-      scanner,
-      evidence,
-      s3,
-      rights,
-      tx,
-      depots,
-      streams,
-      get depot() {
-        return depot;
-      },
-    };
+    const service = new AntivirusProcessorService(depots, s3, scanner, evidence, config);
+    return { service, scanner, evidence, s3, depot, source };
   }
 
-  afterEach(() => {
-    jest.restoreAllMocks();
-    jest.clearAllMocks();
+  afterEach(() => jest.restoreAllMocks());
+
+  it('streams the frozen object under the same deadline and only finalizes after the scanner answers', async () => {
+    const { service, scanner, evidence, s3, source } = setup();
+    const result = cleanScan(buffer);
+    let started!: () => void;
+    const scanning = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let release!: () => void;
+    const verdict = new Promise<typeof result>((resolve) => {
+      release = () => resolve(result);
+    });
+    scanner.scanStream.mockImplementation(() => {
+      started();
+      return verdict;
+    });
+
+    const processing = service.process(job, retry);
+    await scanning;
+    const deadline = s3.downloadStream.mock.calls[0][1];
+    expect(deadline).toBeInstanceOf(AbortSignal);
+    expect(scanner.scanStream).toHaveBeenCalledWith(source, buffer.length, deadline);
+    expect(s3.download).not.toHaveBeenCalled();
+    expect(evidence.finishScan).not.toHaveBeenCalled();
+    release();
+    await processing;
+    expect(evidence.finishScan).toHaveBeenCalledWith(job, result, 'retry');
+    expect(source.destroyed).toBe(true);
   });
 
-  it.each([undefined, AntivirusStatus.PENDING, AntivirusStatus.ERROR])(
-    'bypasses scans and dispatches processing exactly once from %s',
+  it.each([undefined, AntivirusStatus.ERROR])('bypasses scanning when the previous state is %s', async (status) => {
+    const { service, scanner, evidence, s3, depot } = setup('true');
+    if (status) {
+      depot.antivirusAnalysis = { ...cleanAnalysis(job.depotId, job.filePath, buffer), status, retryable: false };
+    }
+    await service.process(job, retry);
+    expect(evidence.finishScan).toHaveBeenCalledWith(job, { verdict: 'ignored' }, 'retry');
+    expect(s3.downloadStream).not.toHaveBeenCalled();
+    expect(scanner.scanStream).not.toHaveBeenCalled();
+  });
+
+  it.each([AntivirusStatus.CLEAN, AntivirusStatus.IGNORED])(
+    'skips a previously handed-off %s upload',
     async (status) => {
-      const s = setup('true');
-      if (status) {
-        s.depot.antivirusAnalysis = { ...cleanAnalysis(job.depotId, job.filePath, buffer), status, retryable: false };
-      }
-      await s.service.process(job, retry);
-      await s.service.process(job, retry);
-      expect(s.depot.antivirusAnalysis?.status).toBe(AntivirusStatus.IGNORED);
-      expect(s.depot.status).toBe(DepotStatus.EN_COURS_DE_TRAITEMENT);
-      expect(s.evidence.completeScan).toHaveBeenCalledWith(job, { verdict: 'ignored' });
-      expect(s.tx.send).toHaveBeenCalledTimes(1);
-      expect(s.tx.send).toHaveBeenCalledWith(QueueName.process_file, job);
-      expect(s.scanner.scanStream).not.toHaveBeenCalled();
-      expect(s.scanner.scan).not.toHaveBeenCalled();
-      expect(s.s3.downloadStream).not.toHaveBeenCalled();
-      expect(s.s3.download).not.toHaveBeenCalled();
+      const { service, evidence, s3, depot } = setup();
+      depot.antivirusAnalysis = { ...cleanAnalysis(job.depotId, job.filePath, buffer), status };
+      await service.process(job);
+      expect(s3.downloadStream).not.toHaveBeenCalled();
+      expect(evidence.finishScan).not.toHaveBeenCalled();
     },
   );
 
-  it('rolls back an ignored handoff on enqueue failure and retries without scanning', async () => {
-    const s = setup('true');
-    s.tx.send.mockRejectedValueOnce(new Error('queue unavailable'));
-    await expect(s.service.process(job, retry)).rejects.toThrow('ANTIVIRUS_RETRY');
-    expect(s.depot.antivirusAnalysis).toBeUndefined();
-    await s.service.process(job, retry);
-    expect(s.depot.antivirusAnalysis?.status).toBe(AntivirusStatus.IGNORED);
-    expect(s.tx.send).toHaveBeenCalledTimes(2);
-    expect(s.scanner.scanStream).not.toHaveBeenCalled();
+  it.each([
+    [AntivirusStatus.INFECTED, 'true', job.filePath],
+    [AntivirusStatus.ERROR, 'false', job.filePath],
+    [AntivirusStatus.CLEAN, 'false', 'processing/old.xml'],
+  ])('reconciles an old %s analysis without reading the XML', async (status, bypass, filePath) => {
+    const { service, evidence, s3, depot } = setup(bypass);
+    depot.antivirusAnalysis = { ...cleanAnalysis(job.depotId, filePath, buffer), status, retryable: false };
+    await service.process(job);
+    expect(s3.downloadStream).not.toHaveBeenCalled();
+    expect(evidence.finishScan).toHaveBeenCalledWith(job, undefined, 'last');
   });
 
-  it('does not override a known infection when bypass is enabled', async () => {
-    const s = setup('true');
-    s.depot.antivirusAnalysis = {
-      ...cleanAnalysis(job.depotId, job.filePath, buffer),
-      status: AntivirusStatus.INFECTED,
-    };
-    await s.service.process(job, retry);
-    expect(s.depot.error).toBe(DepotError.ANTIVIRUS_INFECTED);
-    expect(s.evidence.completeScan).not.toHaveBeenCalled();
-    expect(s.tx.send).not.toHaveBeenCalled();
-  });
+  it.each([{ path: 'stale.xml' }, { status: DepotStatus.REJETE }, { step: DepotStep.CONTROLE_IN_PROGRESS }])(
+    'does not reopen an ineligible dépôt (%j)',
+    async (state) => {
+      const { service, evidence, s3, depot } = setup();
+      Object.assign(depot, state);
+      await service.process(job);
+      expect(s3.downloadStream).not.toHaveBeenCalled();
+      expect(evidence.finishScan).not.toHaveBeenCalled();
+    },
+  );
 
-  it('does not rescan or reject an already committed ignored handoff after bypass is disabled', async () => {
-    const s = setup();
-    s.depot.antivirusAnalysis = {
-      ...cleanAnalysis(job.depotId, job.filePath, buffer),
-      status: AntivirusStatus.IGNORED,
-    };
-    await s.service.process(job, retry);
-    await s.service.exhausted(job);
-    expect(s.scanner.scanStream).not.toHaveBeenCalled();
-    expect(s.tx.send).not.toHaveBeenCalled();
-    expect(s.tx.save).not.toHaveBeenCalled();
-    expect(s.evidence.recordScan).not.toHaveBeenCalled();
-  });
-
-  it('streams the immutable object and commits clean before dispatch, without downloading a Buffer or parsing', async () => {
-    const s = setup();
-    let release!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const record = s.evidence.recordScan.getMockImplementation()!;
-    s.evidence.recordScan.mockImplementation(async (...args) => {
-      await pending;
-      return record(...args);
-    });
-    const parse = jest.mocked(parser.parseScenarioAssainissementXml);
-    const decode = jest.spyOn(buffer, 'toString');
-    const processing = s.service.process(job, retry);
-    for (let i = 0; i < 20; i++) {
-      await Promise.resolve();
-    }
-    const deadline = s.s3.downloadStream.mock.calls[0]?.[1];
-    expect(deadline).toBeInstanceOf(AbortSignal);
-    expect(s.scanner.scanStream).toHaveBeenCalledWith(s.streams[0], buffer.length, deadline);
-    expect(parse).not.toHaveBeenCalled();
-    expect(decode).not.toHaveBeenCalled();
-    expect(s.tx.send).not.toHaveBeenCalled();
-    release();
-    await processing;
-    expect(s.s3.downloadStream).toHaveBeenCalledTimes(1);
-    expect(s.s3.download).not.toHaveBeenCalled();
-    expect(s.scanner.scan).not.toHaveBeenCalled();
-    expect(s.evidence.recordScan).toHaveBeenCalledWith(job.depotId, cleanScan(buffer), job.filePath);
-    expect(s.tx.send).toHaveBeenCalledWith(QueueName.process_file, job);
-    expect(s.streams[0].destroyed).toBe(true);
-  });
-
-  it('retries a transient failure without rejection, then recovers on the next attempt', async () => {
-    const s = setup();
-    s.scanner.scanStream.mockRejectedValueOnce(
-      new AntivirusTransientError('SCANNER_TIMEOUT', cleanScan(buffer).sha256),
-    );
-    await expect(s.service.process(job, retry)).rejects.toThrow('SCANNER_TIMEOUT');
-    expect(s.depot.status).toBe(DepotStatus.EN_COURS_DE_TRAITEMENT);
-    expect(s.depot.antivirusAnalysis?.status).toBe(AntivirusStatus.ERROR);
-    expect(s.rights.validateDroits).not.toHaveBeenCalled();
-    expect(s.tx.send).not.toHaveBeenCalled();
-    await s.service.process(job, { retryCount: 1, retryLimit: 3 });
-    expect(s.depot.antivirusAnalysis?.status).toBe(AntivirusStatus.CLEAN);
-    expect(s.tx.send).toHaveBeenCalledTimes(1);
-  });
-
-  it('reuses a concurrently accepted handoff after a scanner failure without publishing again', async () => {
-    const s = setup();
-    const failure = new AntivirusTransientError('SCANNER_TIMEOUT', cleanScan(buffer).sha256);
-    s.scanner.scanStream.mockRejectedValueOnce(failure);
-    s.evidence.recordScan.mockImplementationOnce(() => {
-      s.depot.antivirusAnalysis = cleanAnalysis(job.depotId, job.filePath, buffer);
-      return Promise.resolve(copyDepot(s.depot));
-    });
-
-    await s.service.process(job, retry);
-
-    expect(s.evidence.recordScan).toHaveBeenCalledWith(job.depotId, failure.failure, job.filePath);
-    expect(s.evidence.completeScan).toHaveBeenCalledWith(job, undefined);
-    expect(s.tx.send).not.toHaveBeenCalled();
-    expect(s.tx.save).not.toHaveBeenCalled();
+  it('fails the queue attempt only when finalization commits a retry', async () => {
+    const { service, scanner, evidence } = setup();
+    const failure = scanFailure('BUSY', true);
+    scanner.scanStream.mockResolvedValue(failure);
+    evidence.finishScan.mockResolvedValueOnce('BUSY');
+    await expect(service.process(job, { retryCount: 3, retryLimit: 4 })).rejects.toThrow('BUSY');
+    expect(evidence.finishScan).toHaveBeenCalledWith(job, failure, 'retry');
+    await expect(service.process(job, retry)).resolves.toBeUndefined(); // a concurrent accepted handoff
   });
 
   it.each([{ retryCount: 3, retryLimit: 3 }, {}, { retryCount: Number.NaN, retryLimit: 3 }])(
-    'records distinct technical exhaustion with bounded metadata %j',
+    'finalizes without retry on the last attempt (%j)',
     async (attempt) => {
-      const s = setup();
-      s.scanner.scanStream.mockRejectedValue(new AntivirusTransientError('BUSY', cleanScan(buffer).sha256));
-      await s.service.process(job, attempt);
-      expect(s.depot.status).toBe(DepotStatus.REJETE);
-      expect(s.depot.error).toBe(DepotError.ANTIVIRUS_RETRY_EXHAUSTED);
-      expect(s.tx.send).not.toHaveBeenCalled();
-      expect(s.rights.validateDroits).not.toHaveBeenCalled();
+      const { service, scanner, evidence } = setup();
+      const failure = scanFailure('BUSY', true);
+      scanner.scanStream.mockResolvedValue(failure);
+      await service.process(job, attempt);
+      expect(evidence.finishScan).toHaveBeenCalledWith(job, failure, 'last');
     },
   );
 
-  it('uses the retry limit persisted on the job', async () => {
-    const s = setup();
-    s.scanner.scanStream.mockRejectedValue(new AntivirusTransientError('BUSY', cleanScan(buffer).sha256));
-    await expect(s.service.process(job, { retryCount: 3, retryLimit: 4 })).rejects.toThrow('BUSY');
-    expect(s.depot.status).toBe(DepotStatus.EN_COURS_DE_TRAITEMENT);
-    expect(s.tx.send).not.toHaveBeenCalled();
+  it('does not include storage or DB exception text in queue failures', async () => {
+    const { service, evidence } = setup();
+    evidence.finishScan.mockRejectedValue(new Error('private.xml PRIVATE_TOKEN'));
+    await expect(service.process(job, retry)).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
+    await expect(service.exhausted(job)).rejects.toThrow(/^ANTIVIRUS_FINALIZATION_FAILED$/);
   });
 
-  it('malware is terminal, without parsing or a second GET on duplicate invocation', async () => {
-    const s = setup();
-    const parse = jest.mocked(parser.parseScenarioAssainissementXml);
-    s.scanner.scanStream.mockResolvedValue({
-      ...cleanScan(buffer),
-      verdict: 'infected',
-      detection: 'Eicar-Test-Signature',
-    });
-    await s.service.process(job, retry);
-    await s.service.process(job, retry);
-    expect(s.depot.status).toBe(DepotStatus.REJETE);
-    expect(s.depot.error).toBe(DepotError.ANTIVIRUS_INFECTED);
-    expect(s.s3.downloadStream).toHaveBeenCalledTimes(1);
-    expect(parse).not.toHaveBeenCalled();
-    expect(s.tx.send).not.toHaveBeenCalled();
+  it('finalizes a dead letter without contacting storage or the scanner', async () => {
+    const { service, scanner, evidence, s3 } = setup();
+    await service.exhausted(job);
+    expect(evidence.finishScan).toHaveBeenCalledWith(job, scanFailure('SCANNER_JOB_EXHAUSTED'), 'exhausted');
+    expect(scanner.scanStream).not.toHaveBeenCalled();
+    expect(s3.downloadStream).not.toHaveBeenCalled();
   });
 
-  it.each([
-    new AntivirusUnscannableError('SCAN_LIMIT_EXCEEDED', cleanScan(buffer).sha256),
-    new AntivirusProtocolError('SCANNER_INVALID_RESPONSE', cleanScan(buffer).sha256),
-  ])('deterministic limits/protocol failures terminate without queue retry', async (error) => {
-    const s = setup();
-    s.scanner.scanStream.mockRejectedValue(error);
-    await s.service.process(job, retry);
-    expect(s.depot.error).toBe(DepotError.ANTIVIRUS_TECHNICAL_FAILURE);
-    expect(s.evidence.recordScan).toHaveBeenCalledWith(job.depotId, error.failure, job.filePath);
-    expect(s.rights.validateDroits).not.toHaveBeenCalled();
-    expect(s.tx.send).not.toHaveBeenCalled();
-  });
-
-  it('a persistence failure cannot authorize parsing', async () => {
-    const s = setup();
-    const parse = jest.mocked(parser.parseScenarioAssainissementXml);
-    s.evidence.recordScan.mockRejectedValue(new Error('SDK-SENTINEL secret.xml TOKEN'));
-    await expect(s.service.process(job, retry)).rejects.toThrow('ANTIVIRUS_RETRY');
-    expect(s.depot.status).not.toBe(DepotStatus.REJETE);
-    expect(parse).not.toHaveBeenCalled();
-    expect(s.tx.send).not.toHaveBeenCalled();
-  });
-
-  it('enqueue failure rolls back clean evidence and retries the atomic handoff', async () => {
-    const s = setup();
-    s.tx.send.mockRejectedValueOnce(new Error('queue unavailable'));
-    await expect(s.service.process(job, retry)).rejects.toThrow('ANTIVIRUS_RETRY');
-    expect(s.depot.step).toBe(DepotStep.PENDING);
-    expect(s.depot.antivirusAnalysis?.status).not.toBe(AntivirusStatus.CLEAN);
-    await s.service.process(job, { retryCount: 1, retryLimit: 3 });
-    expect(s.scanner.scanStream).toHaveBeenCalledTimes(2);
-    expect(s.tx.send).toHaveBeenCalledTimes(2); // failed transaction + one committed handoff
-    expect(s.tx.save).not.toHaveBeenCalled();
-  });
-
-  it('uses the returned persisted state, never the scanner verdict alone', async () => {
-    const s = setup();
-    s.evidence.recordScan.mockResolvedValue({
-      ...s.depot,
-      antivirusAnalysis: { ...cleanAnalysis(job.depotId, job.filePath, buffer), status: AntivirusStatus.INFECTED },
-    });
-    await s.service.process(job, retry);
-    expect(s.depot.error).toBe(DepotError.ANTIVIRUS_INFECTED);
-    expect(s.rights.validateDroits).not.toHaveBeenCalled();
-    expect(s.tx.send).not.toHaveBeenCalled();
-  });
-
-  it('does not rescan or enqueue again after a committed clean handoff', async () => {
-    const s = setup();
-    s.depot.antivirusAnalysis = {
-      ...cleanAnalysis(job.depotId, job.filePath, Buffer.from('previous download')),
-      engineVersion: null,
-      scannedAt: null,
-    };
-    await s.service.process(job, retry);
-    expect(s.scanner.scanStream).not.toHaveBeenCalled();
-    expect(s.s3.downloadStream).not.toHaveBeenCalled();
-    expect(s.evidence.recordScan).not.toHaveBeenCalled();
-    expect(s.rights.validateDroits).not.toHaveBeenCalled();
-    expect(s.tx.send).not.toHaveBeenCalled();
-  });
-
-  it.each([undefined, AntivirusStatus.PENDING, AntivirusStatus.ERROR])(
-    'does not parse or dispatch when persistence returns a nonclean status: %s',
-    async (status) => {
-      const s = setup();
-      s.evidence.recordScan.mockResolvedValue({
-        ...s.depot,
-        antivirusAnalysis: status ? { ...cleanAnalysis(job.depotId, job.filePath, buffer), status } : undefined,
-      });
-      await expect(s.service.process(job, retry)).rejects.toThrow('ANTIVIRUS_RETRY');
-      expect(parser.parseScenarioAssainissementXml).not.toHaveBeenCalled();
-      expect(s.rights.validateDroits).not.toHaveBeenCalled();
-      expect(s.tx.send).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(['stale-key', 'terminal', 'already-dispatched'])('does not reopen %s jobs', async (state) => {
-    const s = setup();
-    if (state === 'terminal') {
-      s.depot.status = DepotStatus.REJETE;
-    }
-    if (state === 'already-dispatched') {
-      s.depot.step = DepotStep.CONTROLE_IN_PROGRESS;
-    }
-    await s.service.process(state === 'stale-key' ? { ...job, filePath: 'staging/wrong.xml' } : job, retry);
-    expect(s.s3.download).not.toHaveBeenCalled();
-    expect(s.scanner.scanStream).not.toHaveBeenCalled();
-    expect(s.tx.save).not.toHaveBeenCalled();
-  });
-
-  it('retries a late clean response after the scan deadline', async () => {
-    const s = setup();
+  it('does not accept a clean verdict received after the deadline', async () => {
+    const { service, scanner, evidence, source } = setup();
     const controller = new AbortController();
     jest.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
-    s.scanner.scanStream.mockImplementation(() => {
+    scanner.scanStream.mockImplementation(() => {
       controller.abort();
       return Promise.resolve(cleanScan(buffer));
     });
-    await expect(s.service.process(job, retry)).rejects.toThrow('SCANNER_TIMEOUT');
-    expect(s.depot.antivirusAnalysis?.status).toBe(AntivirusStatus.ERROR);
-    expect(s.tx.send).not.toHaveBeenCalled();
-    expect(s.tx.save).not.toHaveBeenCalled();
+    await service.process(job, retry);
+    expect(evidence.finishScan).toHaveBeenCalledWith(job, scanFailure('SCANNER_TIMEOUT', true), 'retry');
+    expect(source.destroyed).toBe(true);
   });
 
-  it('applies the configured scan deadline even when S3 never returns a response', async () => {
-    const s = setup('false', 20);
-    s.s3.downloadStream.mockImplementation(
+  it('starts the scan deadline before the initial S3 response', async () => {
+    const { service, scanner, evidence, s3 } = setup('false', 20);
+    s3.downloadStream.mockImplementation(
       (_key, deadline) =>
         new Promise((_resolve, reject) => {
           deadline!.addEventListener('abort', () => reject(new Error('S3 interrupted')), { once: true });
         }),
     );
-
-    await expect(s.service.process(job, retry)).rejects.toThrow('SCANNER_TIMEOUT');
-    expect(s.depot.antivirusAnalysis?.errorCode).toBe('SCANNER_TIMEOUT');
-    expect(s.scanner.scanStream).not.toHaveBeenCalled();
-    expect(s.tx.send).not.toHaveBeenCalled();
-    expect(s.tx.save).not.toHaveBeenCalled();
+    await service.process(job, retry);
+    expect(evidence.finishScan).toHaveBeenCalledWith(job, scanFailure('SCANNER_TIMEOUT', true), 'retry');
+    expect(scanner.scanStream).not.toHaveBeenCalled();
   });
 
-  it('dead-letter finalization records technical exhaustion after a crash without touching XML', async () => {
-    const s = setup();
-    await s.service.exhausted(job);
-    expect(s.depot.error).toBe(DepotError.ANTIVIRUS_RETRY_EXHAUSTED);
-    expect(s.depot.status).toBe(DepotStatus.REJETE);
-    expect(s.s3.download).not.toHaveBeenCalled();
-    expect(s.scanner.scanStream).not.toHaveBeenCalled();
-    expect(s.tx.send).not.toHaveBeenCalled();
-  });
-
-  it('a late dead letter cannot reject a successfully dispatched or stale-key depot', async () => {
-    const s = setup();
-    s.depot.step = DepotStep.CONTROLE_IN_PROGRESS;
-    await s.service.exhausted(job);
-    s.depot.step = DepotStep.PENDING;
-    await s.service.exhausted({ ...job, filePath: 'staging/wrong.xml' });
-    expect(s.tx.save).not.toHaveBeenCalled();
-    expect(s.evidence.recordScan).not.toHaveBeenCalled();
-  });
-
-  it('a scan dead letter does not reject clean evidence while process_file is still pending', async () => {
-    const s = setup();
-    s.depot.antivirusAnalysis = cleanAnalysis(job.depotId, job.filePath, buffer);
-    await s.service.exhausted(job);
-    expect(s.tx.save).not.toHaveBeenCalled();
-    expect(s.evidence.recordScan).not.toHaveBeenCalled();
-  });
-
-  it('releases an S3 response that arrives after the scan deadline', async () => {
-    const s = setup();
+  it('releases an S3 body that arrives after cancellation', async () => {
+    const { service, scanner, evidence, s3, source } = setup();
     const controller = new AbortController();
     jest.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
-    let release!: (value: { stream: Readable; size: number }) => void;
-    let downloading!: () => void;
-    const started = new Promise<void>((resolve) => {
-      downloading = resolve;
+    s3.downloadStream.mockImplementation(() => {
+      controller.abort();
+      return Promise.resolve({ stream: source, size: buffer.length });
     });
-    s.s3.downloadStream.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          release = resolve;
-          downloading();
-        }),
-    );
-    const running = s.service.process(job, retry);
-    await started;
-    expect(s.s3.downloadStream).toHaveBeenCalledWith(job.filePath, controller.signal);
-    controller.abort();
-    const stream = Readable.from([buffer]);
-    release({ stream, size: buffer.length });
-    await expect(running).rejects.toThrow('SCANNER_TIMEOUT');
-    expect(stream.destroyed).toBe(true);
-    expect(s.scanner.scanStream).not.toHaveBeenCalled();
-    expect(s.depot.antivirusAnalysis?.errorCode).toBe('SCANNER_TIMEOUT');
-    expect(s.evidence.completeScan).not.toHaveBeenCalled();
-    expect(s.tx.save).not.toHaveBeenCalled();
+    await service.process(job, retry);
+    expect(source.destroyed).toBe(true);
+    expect(scanner.scanStream).not.toHaveBeenCalled();
+    expect(evidence.finishScan).toHaveBeenCalledWith(job, scanFailure('SCANNER_TIMEOUT', true), 'retry');
   });
 });

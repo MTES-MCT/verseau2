@@ -1,17 +1,12 @@
 /* eslint-disable @typescript-eslint/unbound-method */
 import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
+import { Readable } from 'node:stream';
 import { inspect } from 'node:util';
 import { createMock } from '@golevelup/ts-jest';
 import { AxiosError, type AxiosInstance, type AxiosResponse } from 'axios';
 import { LoggerService } from '@shared/logger/logger.service';
 import { HttpAntivirusGateway } from './antivirus.http';
-import {
-  AntivirusProtocolError,
-  AntivirusScanError,
-  AntivirusTransientError,
-  AntivirusUnscannableError,
-} from './antivirus.errors';
 
 describe('HttpAntivirusGateway', () => {
   const token = 'token-sentinel-never-log-1234567890';
@@ -37,13 +32,20 @@ describe('HttpAntivirusGateway', () => {
   function respond(data: unknown, status = 200) {
     const response = createMock<AxiosResponse<unknown>>({ status, headers: { 'content-type': 'application/json' } });
     response.data = data;
-    client.post.mockResolvedValue(response);
+    client.post.mockImplementation(async (_url, stream: Readable) => {
+      for await (const _chunk of stream) {
+        /* drain */
+      }
+      return response;
+    });
   }
+
+  const scan = () => gateway.scanStream(Readable.from([buffer]), buffer.length);
 
   it.each(['clean', 'infected'] as const)('accepts a verified complete %s verdict', async (verdict) => {
     const result = { ...clean, verdict, ...(verdict === 'infected' ? { detection: 'Win.Test.EICAR_HDB-1' } : {}) };
     respond(result);
-    await expect(gateway.scan(buffer)).resolves.toEqual(result);
+    await expect(scan()).resolves.toEqual(result);
     expect(client.post).toHaveBeenCalledWith(
       config.url,
       expect.anything(),
@@ -66,8 +68,8 @@ describe('HttpAntivirusGateway', () => {
     async (key) => {
       for (const value of [undefined, null]) {
         respond({ ...clean, [key]: value });
-        await expect(gateway.scan(buffer)).rejects.toMatchObject({
-          code: 'SCANNER_INVALID_RESPONSE',
+        await expect(scan()).resolves.toMatchObject({
+          errorCode: 'SCANNER_INVALID_RESPONSE',
           retryable: false,
         });
       }
@@ -80,7 +82,7 @@ describe('HttpAntivirusGateway', () => {
       async (signatureVersion) => {
         const response = { ...clean, verdict, signatureVersion };
         respond(response);
-        await expect(gateway.scan(buffer)).resolves.toEqual(response);
+        await expect(scan()).resolves.toEqual(response);
       },
     );
 
@@ -98,8 +100,8 @@ describe('HttpAntivirusGateway', () => {
       '1'.repeat(257),
     ])('rejects malformed signatureVersion %j despite a matching digest', async (signatureVersion) => {
       respond({ ...clean, verdict, signatureVersion });
-      await expect(gateway.scan(buffer)).rejects.toMatchObject({
-        code: 'SCANNER_INVALID_RESPONSE',
+      await expect(scan()).resolves.toMatchObject({
+        errorCode: 'SCANNER_INVALID_RESPONSE',
         retryable: false,
       });
     });
@@ -117,31 +119,36 @@ describe('HttpAntivirusGateway', () => {
     { detection: 'not-valid-on-clean' },
   ])('fails closed for invalid success %j', async (override) => {
     respond({ ...clean, ...override });
-    await expect(gateway.scan(buffer)).rejects.toBeInstanceOf(AntivirusProtocolError);
+    await expect(scan()).resolves.toMatchObject({ verdict: 'error', retryable: false });
   });
 
   it('rejects non-JSON content types even when the body looks valid', async () => {
     client.post.mockResolvedValue(
       createMock<AxiosResponse>({ status: 200, data: clean, headers: { 'content-type': 'text/html' } }),
     );
-    await expect(gateway.scan(buffer)).rejects.toMatchObject({ code: 'SCANNER_INVALID_RESPONSE' });
+    await expect(scan()).resolves.toMatchObject({ errorCode: 'SCANNER_INVALID_RESPONSE' });
   });
 
   it.each(['SCAN_LIMIT_EXCEEDED', 'ENCRYPTED_CONTENT'])(
     'preserves deterministic %s without retry',
     async (errorCode) => {
       respond({ ...metadata, verdict: 'unscannable', errorCode, retryable: false });
-      await expect(gateway.scan(buffer)).rejects.toMatchObject({
-        code: errorCode,
+      await expect(scan()).resolves.toMatchObject({
+        errorCode,
         retryable: false,
-        failure: { verdict: 'unscannable', errorCode, sha256 },
+        verdict: 'unscannable',
+        sha256,
       });
     },
   );
 
   it('does not misclassify heuristic scan-limit alerts as infection', async () => {
     respond({ ...clean, verdict: 'infected', detection: 'Heuristics.Limits.Exceeded.MaxFileSize' });
-    await expect(gateway.scan(buffer)).rejects.toMatchObject({ code: 'SCAN_LIMIT_EXCEEDED', retryable: false });
+    await expect(scan()).resolves.toMatchObject({
+      verdict: 'unscannable',
+      errorCode: 'SCAN_LIMIT_EXCEEDED',
+      retryable: false,
+    });
   });
 
   it.each([
@@ -164,56 +171,57 @@ describe('HttpAntivirusGateway', () => {
       },
       status,
     );
-    await expect(gateway.scan(buffer)).rejects.toMatchObject({
-      code: errorCode,
+    await expect(scan()).resolves.toMatchObject({
+      errorCode,
       retryable: true,
-      failure: { sha256, errorCode },
+      verdict: 'error',
+      sha256,
     });
   });
 
   it('maps HTTP 413 to deterministic unscannable', async () => {
     respond({}, 413);
-    await expect(gateway.scan(buffer)).rejects.toBeInstanceOf(AntivirusUnscannableError);
+    await expect(scan()).resolves.toMatchObject({ verdict: 'unscannable', retryable: false });
   });
 
   it.each([400, 415])('maps HTTP %s to deterministic protocol/validation error', async (status) => {
     respond({}, status);
-    await expect(gateway.scan(buffer)).rejects.toBeInstanceOf(AntivirusProtocolError);
+    await expect(scan()).resolves.toMatchObject({ verdict: 'error', retryable: false });
   });
 
   it('preserves the explicit oversize reason', async () => {
     respond({ verdict: 'unscannable', errorCode: 'PAYLOAD_TOO_LARGE', retryable: false }, 413);
-    await expect(gateway.scan(buffer)).rejects.toMatchObject({ code: 'PAYLOAD_TOO_LARGE', retryable: false });
+    await expect(scan()).resolves.toMatchObject({ errorCode: 'PAYLOAD_TOO_LARGE', retryable: false });
   });
 
   it.each([301, 302, 401, 403, 404])('never follows redirects or treats HTTP %s as clean', async (status) => {
     respond(clean, status);
-    await expect(gateway.scan(buffer)).rejects.toBeInstanceOf(AntivirusProtocolError);
+    await expect(scan()).resolves.toMatchObject({ verdict: 'error', retryable: false });
   });
 
   it.each([408, 429, 502, 503, 504])('retries bounded transport availability failures HTTP %s', async (status) => {
     respond({}, status);
-    await expect(gateway.scan(buffer)).rejects.toBeInstanceOf(AntivirusTransientError);
+    await expect(scan()).resolves.toMatchObject({ verdict: 'error', retryable: true });
   });
 
   it.each(['ECONNABORTED', 'ETIMEDOUT', 'ERR_CANCELED', 'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN'])(
     'maps %s to a sanitized transient error',
     async (code) => {
       client.post.mockRejectedValue(new AxiosError('sensitive raw request', code));
-      await expect(gateway.scan(buffer)).rejects.toBeInstanceOf(AntivirusTransientError);
+      await expect(scan()).resolves.toMatchObject({ verdict: 'error', retryable: true });
     },
   );
 
   it.each(['CLAMD_PROTOCOL', 'INVALID_REQUEST'])('does not indefinitely retry deterministic %s', async (errorCode) => {
     respond({ verdict: 'error', errorCode, retryable: false }, 503);
-    await expect(gateway.scan(buffer)).rejects.toMatchObject({ code: errorCode, retryable: false });
+    await expect(scan()).resolves.toMatchObject({ errorCode, retryable: false });
   });
 
   it.each(['CLAMD_PROTOCOL', 'INTERNAL_ERROR'])(
     'does not retry scanner %s outside the explicit transient allowlist',
     async (errorCode) => {
       respond({ verdict: 'error', errorCode, retryable: true }, 503);
-      await expect(gateway.scan(buffer)).rejects.toMatchObject({ code: errorCode, retryable: false });
+      await expect(scan()).resolves.toMatchObject({ errorCode, retryable: false });
     },
   );
 
@@ -225,24 +233,18 @@ describe('HttpAntivirusGateway', () => {
       { status: 503, data: { verdict: 'error', errorCode: raw, retryable: true } },
     ]) {
       respond(response.data, response.status);
-      try {
-        await gateway.scan(buffer);
-        throw new Error('Expected failure');
-      } catch (error: unknown) {
-        expect(error).toBeInstanceOf(AntivirusScanError);
-        const logger = new LoggerService('AntivirusSentinel');
-        logger.error('Job processing failed', { error });
-        expect(inspect(error)).not.toContain(token);
-        expect(inspect(error)).not.toContain('content-sentinel');
-        expect(inspect(error)).not.toContain('filename-sentinel.xml');
-        expect(error).not.toHaveProperty('cause');
-      }
+      const error = await scan();
+      expect(error).toMatchObject({ verdict: 'error' });
+      const logger = new LoggerService('AntivirusSentinel');
+      logger.error('Job processing failed', { error });
+      expect(inspect(error)).not.toMatch(/token-sentinel|content-sentinel|filename-sentinel/);
+      expect(error).not.toHaveProperty('cause');
     }
     const response = createMock<AxiosResponse<unknown>>();
     response.data = raw;
     client.post.mockRejectedValue(new AxiosError(raw, 'ECONNRESET', undefined, { body: raw }, response));
-    const transportError: unknown = await gateway.scan(buffer).catch((error: unknown) => error);
-    expect(transportError).toMatchObject({ code: 'SCANNER_UNAVAILABLE' });
+    const transportError = await scan();
+    expect(transportError).toMatchObject({ errorCode: 'SCANNER_UNAVAILABLE' });
     new LoggerService('AntivirusSentinel').error('Job processing failed', { error: transportError });
     expect(inspect(transportError)).not.toMatch(/token-sentinel|content-sentinel|filename-sentinel/);
     expect(log.mock.calls.flat().join('')).not.toMatch(/token-sentinel|content-sentinel|filename-sentinel/);
@@ -274,7 +276,9 @@ describe('HttpAntivirusGateway', () => {
         throw new Error('Expected TCP test listener');
       }
       const httpGateway = new HttpAntivirusGateway({ ...config, url: `http://127.0.0.1:${address.port}/scan` });
-      await expect(httpGateway.scan(large)).resolves.toMatchObject({ verdict: 'clean' });
+      await expect(httpGateway.scanStream(Readable.from([large]), large.length)).resolves.toMatchObject({
+        verdict: 'clean',
+      });
     } finally {
       await new Promise<void>((resolve, reject) => server?.close((error) => (error ? reject(error) : resolve())));
     }

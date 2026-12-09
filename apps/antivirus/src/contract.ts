@@ -15,39 +15,51 @@ export interface ScanResult {
   signatureVersion: string | null;
   signatureUpdatedAt: string | null;
   detection?: string;
-  errorCode?: string;
+  errorCode?: keyof typeof failures;
   retryable: boolean;
 }
 
-export class ScanFailure extends Error {
-  readonly errorCode: string;
-  readonly status: number;
-  readonly retryable: boolean;
-  readonly verdict: 'error' | 'unscannable';
+const failures = {
+  SCAN_LIMIT_EXCEEDED: { status: 200, verdict: 'unscannable', retryable: false },
+  ENCRYPTED_CONTENT: { status: 200, verdict: 'unscannable', retryable: false },
+  PAYLOAD_TOO_LARGE: { status: 413, verdict: 'unscannable', retryable: false },
+  INVALID_REQUEST: { status: 400, verdict: 'error', retryable: false },
+  TRUNCATED_REQUEST: { status: 400, verdict: 'error', retryable: false },
+  UNAUTHORIZED: { status: 401, verdict: 'error', retryable: false },
+  NOT_FOUND: { status: 404, verdict: 'error', retryable: false },
+  UNSUPPORTED_MEDIA_TYPE: { status: 415, verdict: 'error', retryable: false },
+  BUSY: { status: 503, verdict: 'error', retryable: true },
+  CLAMD_UNAVAILABLE: { status: 503, verdict: 'error', retryable: true },
+  CLAMD_PROTOCOL: { status: 503, verdict: 'error', retryable: false },
+  STALE_SIGNATURES: { status: 503, verdict: 'error', retryable: true },
+  ENGINE_CHANGED: { status: 503, verdict: 'error', retryable: true },
+  SCAN_TIMEOUT: { status: 504, verdict: 'error', retryable: true },
+  INTERNAL_ERROR: { status: 500, verdict: 'error', retryable: false },
+} as const;
 
-  constructor(
-    errorCode: string,
-    status: number = 503,
-    retryable: boolean = ['BUSY', 'CLAMD_UNAVAILABLE', 'STALE_SIGNATURES', 'SCAN_TIMEOUT', 'ENGINE_CHANGED'].includes(errorCode),
-    verdict: 'error' | 'unscannable' = 'error',
-  ) {
+export class ScanFailure extends Error {
+  readonly errorCode: keyof typeof failures;
+
+  constructor(errorCode: keyof typeof failures) {
     super(errorCode);
     this.errorCode = errorCode;
-    this.status = status;
-    this.retryable = retryable;
-    this.verdict = verdict;
+  }
+
+  get status(): number {
+    return failures[this.errorCode].status;
   }
 }
 
 export function failureResult(error: ScanFailure, metadata?: EngineMetadata, sha256: string | null = null): ScanResult {
+  const { verdict, retryable } = failures[error.errorCode];
   return {
-    verdict: error.verdict,
+    verdict,
     scannedAt: new Date().toISOString(),
     sha256,
     engineVersion: metadata?.engineVersion ?? null,
     signatureVersion: metadata?.signatureVersion ?? null,
     signatureUpdatedAt: metadata?.signatureUpdatedAt ?? null,
     errorCode: error.errorCode,
-    retryable: error.retryable,
+    retryable,
   };
 }
