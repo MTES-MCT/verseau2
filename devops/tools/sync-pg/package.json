@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1164.0",
-    "matrix-bot-sdk": "^0.8.0",
+    "@vector-im/matrix-bot-sdk": "0.12.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {
