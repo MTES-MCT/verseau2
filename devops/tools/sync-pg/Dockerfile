@@ -1,4 +1,4 @@
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends postgresql-common ca-certificates \
@@ -7,7 +7,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # Install the package-manager version declared by the project.
-RUN npm install -g pnpm@12.5.0
+RUN npm install -g pnpm@12.28.0
 
 WORKDIR /app
 

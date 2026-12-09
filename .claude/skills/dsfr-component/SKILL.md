@@ -28,23 +28,22 @@ This skill provides instructions and best practices for creating UI components f
 ### 3. Component Structure
 - Keep components focused and small.
 - Use functional components and TypeScript interfaces for props.
-- Each component should be located in `apps/front/src/components`.
+- Put reusable UI in `apps/front/src/components`. Keep page-specific components alongside their feature under `apps/front/src/pages`.
 
 ### 4. Testing
-- Every component **MUST** have a `.spec.tsx` file in the same directory.
-- Use `@testing-library/react` for functional testing.
+- Use `@testing-library/react` to cover user-visible behavior. Colocate a `.spec.tsx` when the component needs direct tests; use an existing page or feature spec when it already exercises that behavior.
 - Test for:
     - Proper rendering of DSFR classes.
     - Accessibility (aria-labels, roles).
     - Interaction handling.
-- Ensure tests pass by running `npm run test` in `apps/front`.
+- See [test-front-component](../test-front-component/SKILL.md) for examples and focused test commands.
 
 ## Workflow
 
 1. **Discovery**: Check if the required UI element exists in [React-DSFR documentation](https://components.react-dsfr.gouv.fr/).
-2. **Implementation**: Create component in `src/components/MyComponent.tsx`.
-3. **Tests**: Create `src/components/MyComponent.spec.tsx`.
-4. **Validation**: Run `npm run test` and `npm run check` (TypeScript).
+2. **Implementation**: Place the component with shared UI or in its feature directory.
+3. **Tests**: Add or update the closest spec that exercises the behavior.
+4. **Validation**: From the repository root, run `pnpm --filter front test` and `pnpm --filter front check`.
 
 ## Example Template
 
