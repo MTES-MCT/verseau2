@@ -7,7 +7,7 @@ import {
 } from '../../api/autosurveillanceExport';
 import { triggerFileDownload } from '../../helper/fileDownload';
 
-const POLL_INTERVAL_MS = 5_000;
+const POLL_INTERVAL_MS = 15_000;
 
 export function useAutosurveillanceExports(
   accountKey: string,

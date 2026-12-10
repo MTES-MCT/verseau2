@@ -94,9 +94,12 @@ describe('Mes exports', () => {
     expect(screen.getByText('En cours de préparation')).toBeVisible();
     expect(screen.queryByRole('button', { name: /Télécharger/ })).not.toBeInTheDocument();
 
+    await advance(10_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
     await advance(5_000);
     expect(screen.getByRole('button', { name: 'Télécharger Campagne annuelle' })).toBeEnabled();
-    await advance(5_000);
+    await advance(15_000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

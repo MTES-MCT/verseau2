@@ -23,7 +23,13 @@ const MAX_REJECTION_REASON_LENGTH = 500;
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
 
 const statusResponse = z.object({ exportId: z.uuid(), status: z.string() });
+const rejectionStatusResponse = z.object({
+  exportId: z.uuid(),
+  status: z.string().regex(/^[A-Z][A-Z0-9_]{0,49}$/),
+  timestamp: z.iso.datetime({ local: true, offset: true }).max(40),
+});
 type Operation = 'submit' | 'status' | 'file';
+type RejectionDetails = { reason?: string; upstream?: z.infer<typeof rejectionStatusResponse> };
 
 // Codes v_flu_cod pour les flux d'export (type E).
 const exportFluxCodes: Record<ExportForm['typeFlux'], number> = {
@@ -172,18 +178,23 @@ export class VerseauExportClient implements VerseauExportProvider {
     if (response.status === 200 || (operation === 'submit' && response.status === 202)) {
       return { response, timeout };
     }
-    const rejection = { operation, status: response.status, exportId };
-    if (operation === 'submit' && [400, 422].includes(response.status)) {
-      const reason = await this.readRejectionReason(response, apiKey);
-      this.logger.warn('Le service Verseau a refusé la demande de génération de l’export XML', {
-        ...rejection,
-        reason: reason ?? 'Aucun motif exploitable n’a été renvoyé par Verseau.',
-      });
+    const submissionRejected = operation === 'submit' && [400, 422].includes(response.status);
+    const { reason, upstream } = await this.readRejectionDetails(response, apiKey);
+    this.logger.warn(
+      submissionRejected
+        ? 'Le service Verseau a refusé la demande de génération de l’export XML'
+        : 'Le service Verseau a refusé une opération d’export',
+      {
+        operation,
+        status: response.status,
+        exportId,
+        reason: reason ?? (upstream ? undefined : 'Aucun motif exploitable n’a été renvoyé par Verseau.'),
+        upstream,
+      },
+    );
+    if (submissionRejected) {
       throw new UnprocessableEntityException('Le service Verseau a refusé les critères de la demande d’export.');
     }
-
-    await this.discard(response);
-    this.logger.warn('Le service Verseau a refusé une opération d’export', rejection);
     if ([401, 403, 429, 503].includes(response.status)) {
       throw new ServiceUnavailableException('Le service Verseau est temporairement indisponible.');
     }
@@ -196,15 +207,25 @@ export class VerseauExportClient implements VerseauExportProvider {
     throw new BadGatewayException('Réponse inattendue du service Verseau.');
   }
 
-  private async readRejectionReason(response: Response, apiKey: string): Promise<string | undefined> {
+  private async readRejectionDetails(response: Response, apiKey: string): Promise<RejectionDetails> {
+    const redactApiKey = (value: string) => (apiKey ? value.replaceAll(apiKey, '[masqué]') : value);
     try {
       const body = await this.readResponseText(response);
       const contentType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
       let reason: string | undefined;
+      let upstream: RejectionDetails['upstream'];
       if (contentType === 'text/plain') {
         reason = body;
       } else {
         const payload: unknown = JSON.parse(body);
+        const status = rejectionStatusResponse.safeParse(payload);
+        if (status.success) {
+          upstream = {
+            exportId: redactApiKey(status.data.exportId),
+            status: redactApiKey(status.data.status),
+            timestamp: redactApiKey(status.data.timestamp),
+          };
+        }
         if (typeof payload === 'object' && payload !== null) {
           const { errors, detail, message, title, error } = payload as Record<string, unknown>;
           if (Array.isArray(errors)) {
@@ -227,11 +248,14 @@ export class VerseauExportClient implements VerseauExportProvider {
           );
         }
       }
-      const redacted = apiKey ? reason?.replaceAll(apiKey, '[masqué]') : reason;
-      return redacted?.replace(/\s+/g, ' ').trim().slice(0, MAX_REJECTION_REASON_LENGTH) || undefined;
+      const sanitizedReason = redactApiKey(reason ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, MAX_REJECTION_REASON_LENGTH);
+      return { reason: sanitizedReason || undefined, upstream };
     } catch {
       // An unreadable error body must not change how a rejected export is handled.
-      return undefined;
+      return {};
     }
   }
 

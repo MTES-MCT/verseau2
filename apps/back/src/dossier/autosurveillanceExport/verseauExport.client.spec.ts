@@ -1,4 +1,4 @@
-import { UnprocessableEntityException } from '@nestjs/common';
+import { BadGatewayException, ConflictException, UnprocessableEntityException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { LoggerService } from '@shared/logger/logger.service';
 import type { ExportForm } from './autosurveillanceExport.gateway';
@@ -105,6 +105,69 @@ describe(VerseauExportClient.name, () => {
       status: 422,
       exportId,
       reason: 'Le typeFlux est invalide. Clé reçue : [masqué]',
+    });
+  });
+
+  it('logs the Verseau validation error when polling an export rejected with HTTP 422', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          errors: [{ code: 'EXPORT_ID', message: `Identifiant d’export invalide.\n${apiKey}` }],
+          demandeExport: form,
+        }),
+        { status: 422, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+    await expect(client.getStatus(exportId)).rejects.toBeInstanceOf(BadGatewayException);
+
+    expect(warn).toHaveBeenCalledWith('Le service Verseau a refusé une opération d’export', {
+      operation: 'status',
+      status: 422,
+      exportId,
+      reason: 'EXPORT_ID: Identifiant d’export invalide. [masqué]',
+    });
+  });
+
+  it('logs the upstream status envelope when polling returns HTTP 422 without a validation message', async () => {
+    const upstream = {
+      timestamp: '2026-12-10T17:32:26.238498224',
+      status: 'EN_ERREUR',
+      exportId: '00000000-0000-4000-8000-000000000001',
+    };
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ...upstream, demandeExport: form }), {
+        status: 422,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+    await expect(client.getStatus(exportId)).rejects.toBeInstanceOf(BadGatewayException);
+
+    expect(warn).toHaveBeenCalledWith('Le service Verseau a refusé une opération d’export', {
+      operation: 'status',
+      status: 422,
+      exportId,
+      upstream,
+    });
+  });
+
+  it('logs the Verseau reason when the file is unavailable and preserves the conflict', async () => {
+    const reason = 'Le fichier est encore en cours de génération.';
+    jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(reason, { status: 409, headers: { 'Content-Type': 'text/plain' } }));
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+    await expect(client.download(exportId, new AbortController().signal)).rejects.toBeInstanceOf(ConflictException);
+
+    expect(warn).toHaveBeenCalledWith('Le service Verseau a refusé une opération d’export', {
+      operation: 'file',
+      status: 409,
+      exportId,
+      reason,
     });
   });
 
