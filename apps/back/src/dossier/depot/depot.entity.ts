@@ -89,6 +89,9 @@ export class DepotEntity extends BaseEntity {
     this.id = 'dep_' + this.id;
   }
 
+  @Column({ type: 'varchar' })
+  fake: string;
+
   public updateStep(newStep: DepotStep): void {
     if (this.step !== newStep) {
       this.stepHistory = this.stepHistory || [];
