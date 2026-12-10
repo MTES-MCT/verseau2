@@ -54,10 +54,6 @@ export class LanceleauRepository implements LanceleauGateway {
     };
   }
 
-  async findItvByRfa(itvRfa: string): Promise<ItvEntity | null> {
-    return this.itvRepository.findOne({ where: { itvRfa } });
-  }
-
   async findItvBatchByRfas(rfas: string[]): Promise<ItvCdnByRfa[]> {
     if (rfas.length === 0) {
       return [];
@@ -69,20 +65,54 @@ export class LanceleauRepository implements LanceleauGateway {
     return rows.map((itv) => ({ intervenantSiret: itv.itvRfa, intervenantId: itv.itvCdn }));
   }
 
-  async findSupByRfa(supRfa: string): Promise<SupEntity | null> {
-    return this.supRepository.findOne({ where: { supRfa } });
+  async findExistingSupRfas(rfas: string[]): Promise<Set<string>> {
+    if (rfas.length === 0) {
+      return new Set();
+    }
+
+    // ANY infère le type de sup_rfa. L'ordinalité conserve le code exact du fichier.
+    const rows = await this.supRepository.query<{ position: number }[]>(
+      `WITH matching AS (
+         SELECT sup_rfa FROM lanceleau.sup WHERE sup_rfa = ANY($1)
+       )
+       SELECT codes.position::int AS position
+       FROM unnest($1) WITH ORDINALITY AS codes(rfa, position)
+       WHERE EXISTS (SELECT 1 FROM matching WHERE matching.sup_rfa = codes.rfa)`,
+      [rfas],
+    );
+    return new Set(rows.map(({ position }) => rfas[position - 1]));
   }
 
-  async findFanByRfa(fanRfa: string): Promise<FanEntity | null> {
-    return this.fanRepository.findOne({ where: { fanRfa } });
+  findExistingFanRfas(rfas: string[]): Promise<Set<string>> {
+    return this.findExistingRfas('fan', rfas);
   }
 
-  async findParByRfa(parRfa: string): Promise<ParEntity | null> {
-    return this.parRepository.findOne({ where: { parRfa } });
+  findExistingParRfas(rfas: string[]): Promise<Set<string>> {
+    return this.findExistingRfas('par', rfas);
   }
 
-  async findUrfByRfa(urfRfa: string): Promise<UrfEntity | null> {
-    return this.urfRepository.findOne({ where: { urfRfa } });
+  findExistingUrfRfas(rfas: string[]): Promise<Set<string>> {
+    return this.findExistingRfas('urf', rfas);
+  }
+
+  private async findExistingRfas(table: 'fan' | 'par' | 'urf', rfas: string[]): Promise<Set<string>> {
+    if (rfas.length === 0) {
+      return new Set();
+    }
+
+    // ANY infère le type de la colonne du référentiel (bpchar en production).
+    // L'ordinalité conserve le code exact du fichier.
+    const repository = { fan: this.fanRepository, par: this.parRepository, urf: this.urfRepository }[table];
+    const rows = await repository.query<{ position: number }[]>(
+      `WITH matching AS (
+         SELECT ${table}_rfa FROM lanceleau.${table} WHERE ${table}_rfa = ANY($1)
+       )
+       SELECT codes.position::int AS position
+       FROM unnest($1) WITH ORDINALITY AS codes(rfa, position)
+       WHERE EXISTS (SELECT 1 FROM matching WHERE matching.${table}_rfa = codes.rfa)`,
+      [rfas],
+    );
+    return new Set(rows.map(({ position }) => rfas[position - 1]));
   }
 
   async hasRole(prCdn: number, roleCdn: number): Promise<boolean> {

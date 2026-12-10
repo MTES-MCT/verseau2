@@ -336,21 +336,21 @@ export async function createLanceleauTables(dataSource: DataSource): Promise<voi
   await dataSource.query(`DROP TABLE IF EXISTS lanceleau.sup CASCADE`);
   await dataSource.query(`
     CREATE TABLE lanceleau.sup (
-      sup_rfa VARCHAR PRIMARY KEY
+      sup_rfa bpchar PRIMARY KEY
     )
   `);
 
   await dataSource.query(`DROP TABLE IF EXISTS lanceleau.fan CASCADE`);
   await dataSource.query(`
     CREATE TABLE lanceleau.fan (
-      fan_rfa VARCHAR PRIMARY KEY
+      fan_rfa bpchar PRIMARY KEY
     )
   `);
 
   await dataSource.query(`DROP TABLE IF EXISTS lanceleau.par CASCADE`);
   await dataSource.query(`
     CREATE TABLE lanceleau.par (
-      par_rfa VARCHAR PRIMARY KEY,
+      par_rfa bpchar PRIMARY KEY,
       par_court_nom_lb VARCHAR
     )
   `);
@@ -358,7 +358,7 @@ export async function createLanceleauTables(dataSource: DataSource): Promise<voi
   await dataSource.query(`DROP TABLE IF EXISTS lanceleau.urf CASCADE`);
   await dataSource.query(`
     CREATE TABLE lanceleau.urf (
-      urf_rfa VARCHAR PRIMARY KEY,
+      urf_rfa bpchar PRIMARY KEY,
       urf_symb_lb VARCHAR
     )
   `);
