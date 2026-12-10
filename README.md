@@ -241,6 +241,8 @@ pnpm clean        # Nettoie tous les workspaces
 pnpm knip         # Analyse du code inutilisé
 ```
 
+Pour générer une migration PostgreSQL avant de fusionner une branche, voir [le script de migration](devops/migrations/README.md).
+
 ## Technologies
 
 ### Backend
