@@ -25,8 +25,8 @@ export interface ExportProgress {
   file: { objectKey: string; filename: string; type: string } | null;
 }
 
-export type ExportJob = ExportRequest & ExportProgress & { id: string; verseauExportId: string };
-export type ExportJobData = { exportId: string; correlationId?: string };
+export type ExportJob = ExportRequest & ExportProgress & { id: string; verseauExportId: string; createdAt: Date };
+export type ExportJobData = { exportId: string; correlationId?: string; pollCount?: number };
 
 export type ExportListCriteria = RouteQuery<typeof listAutosurveillanceExports> & {
   userId: string;

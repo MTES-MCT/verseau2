@@ -483,16 +483,16 @@ describe('Autosurveillance export HTTP lifecycle', () => {
       body: {
         exportId: verseauExportId,
         libelle: body.libelle,
-        agCdn: '83',
-        typeFlux: 'BRUT',
-        dateDebutPeriode: body.dateDebutPeriode,
-        dateFinPeriode: body.dateFinPeriode,
+        agCdn: 83,
+        typeFlux: 13,
+        dateDebutPeriode: '2025-01-01T00:00:00Z',
+        dateFinPeriode: '2025-12-31T23:59:59Z',
         listeOuvrages: [
-          { typeOuvrage: 'STEU', codeSandre: 'STEU1' },
-          { typeOuvrage: 'SCL', codeSandre: 'SCL1' },
+          { typeOuvrage: 'steu', codeSandre: 'STEU1' },
+          { typeOuvrage: 'scl', codeSandre: 'SCL1' },
         ],
-        autosurveillance: 'true',
-        RSDE: 'false',
+        autosurveillance: true,
+        RSDE: false,
       },
     });
     await worker.get(AutosurveillanceExportProcessorService).process(QueueName.start_export_xml, startJob);
@@ -587,8 +587,8 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     expect(await submitExport(body)).toBe(exportId);
     await runJob(QueueName.start_export_xml);
     expect(calls.map((call) => call.body)).toEqual([
-      expect.objectContaining({ exportId: verseauExportId, agCdn: '83' }),
-      expect.objectContaining({ exportId: verseauExportId, agCdn: '83' }),
+      expect.objectContaining({ exportId: verseauExportId, agCdn: 83 }),
+      expect.objectContaining({ exportId: verseauExportId, agCdn: 83 }),
     ]);
   });
 
@@ -652,7 +652,7 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     ]);
     const exportId = await submitExport({ ...form(), typeFlux: 'qualifie', rsde: true });
     await runJob(QueueName.start_export_xml);
-    expect(calls[0]?.body).toMatchObject({ typeFlux: 'QUALIFIE', RSDE: 'true' });
+    expect(calls[0]?.body).toMatchObject({ typeFlux: 14, RSDE: true });
     await getFile(exportId).expect(403);
     expect(calls).toHaveLength(1);
   });
@@ -666,8 +666,8 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     await runJob(QueueName.start_export_xml);
     await runJob(QueueName.start_export_xml);
     expect(calls.map(({ body }) => body)).toEqual([
-      expect.objectContaining({ exportId: await getVerseauExportId(ownerExportId), agCdn: '83' }),
-      expect.objectContaining({ exportId: await getVerseauExportId(otherExportId), agCdn: '95' }),
+      expect.objectContaining({ exportId: await getVerseauExportId(ownerExportId), agCdn: 83 }),
+      expect.objectContaining({ exportId: await getVerseauExportId(otherExportId), agCdn: 95 }),
     ]);
     expect(findUserBySub).toHaveBeenNthCalledWith(1, localUser.cerbereId);
     expect(findUserBySub).toHaveBeenNthCalledWith(2, 'different-subject');
@@ -709,7 +709,7 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     expect(await submitExport(body)).toBe(exportId);
     await runJob(QueueName.start_export_xml);
     expect(calls.map(({ body }) => body)).toEqual([
-      expect.objectContaining({ exportId: await getVerseauExportId(exportId), agCdn: '83' }),
+      expect.objectContaining({ exportId: await getVerseauExportId(exportId), agCdn: 83 }),
     ]);
     upstreamStatus = 'Terminé';
     await runJob(QueueName.poll_export_xml);

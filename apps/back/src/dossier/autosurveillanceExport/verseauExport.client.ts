@@ -18,11 +18,18 @@ import type { ExportFile, VerseauExportProvider } from './verseauExport.provider
 const EXPORT_PATH = 'api/v1/export-xml';
 const REQUEST_TIMEOUT_MS = 10_000;
 const FILE_TIMEOUT_MS = 60_000;
-const MAX_STATUS_BYTES = 16 * 1024;
+const MAX_RESPONSE_TEXT_BYTES = 16 * 1024;
+const MAX_REJECTION_REASON_LENGTH = 500;
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
 
 const statusResponse = z.object({ exportId: z.uuid(), status: z.string() });
 type Operation = 'submit' | 'status' | 'file';
+
+// Codes v_flu_cod pour les flux d'export (type E).
+const exportFluxCodes: Record<ExportForm['typeFlux'], number> = {
+  brut: 13,
+  qualifie: 14,
+};
 
 const upstreamStatuses = new Map<string, ExportStatus>([
   ['ACCEPTED', 'pending'],
@@ -60,7 +67,6 @@ export class VerseauExportClient implements VerseauExportProvider {
   }
 
   async submit(exportId: string, agCdn: number, form: ExportForm, signal?: AbortSignal): Promise<void> {
-    // Provisional wire values: OpenAPI gives the field names and string types, but no examples or enums.
     const { response } = await this.request('submit', exportId, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -68,16 +74,16 @@ export class VerseauExportClient implements VerseauExportProvider {
       body: JSON.stringify({
         exportId,
         libelle: form.libelle,
-        agCdn: String(agCdn),
-        typeFlux: form.typeFlux === 'brut' ? 'BRUT' : 'QUALIFIE',
-        dateDebutPeriode: form.dateDebutPeriode,
-        dateFinPeriode: form.dateFinPeriode,
+        agCdn,
+        typeFlux: exportFluxCodes[form.typeFlux],
+        dateDebutPeriode: `${form.dateDebutPeriode}T00:00:00Z`,
+        dateFinPeriode: `${form.dateFinPeriode}T23:59:59Z`,
         listeOuvrages: form.ouvrages.map(({ typeOuvrage, codeSandre }) => ({
-          typeOuvrage: typeOuvrage.toUpperCase(),
+          typeOuvrage,
           codeSandre,
         })),
-        autosurveillance: String(form.autosurveillance),
-        RSDE: String(form.rsde),
+        autosurveillance: form.autosurveillance,
+        RSDE: form.rsde,
       }),
     });
     await this.discard(response);
@@ -90,11 +96,7 @@ export class VerseauExportClient implements VerseauExportProvider {
     });
     let payload: unknown;
     try {
-      const chunks: Uint8Array[] = [];
-      for await (const chunk of this.readBody(response, MAX_STATUS_BYTES)) {
-        chunks.push(chunk);
-      }
-      payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      payload = JSON.parse(await this.readResponseText(response));
     } catch {
       if (timeout.aborted) {
         throw new GatewayTimeoutException('Le service Verseau ne répond pas dans le délai imparti.');
@@ -170,13 +172,20 @@ export class VerseauExportClient implements VerseauExportProvider {
     if (response.status === 200 || (operation === 'submit' && response.status === 202)) {
       return { response, timeout };
     }
+    const rejection = { operation, status: response.status, exportId };
+    if (operation === 'submit' && [400, 422].includes(response.status)) {
+      const reason = await this.readRejectionReason(response, apiKey);
+      this.logger.warn('Le service Verseau a refusé la demande de génération de l’export XML', {
+        ...rejection,
+        reason: reason ?? 'Aucun motif exploitable n’a été renvoyé par Verseau.',
+      });
+      throw new UnprocessableEntityException('Le service Verseau a refusé les critères de la demande d’export.');
+    }
+
     await this.discard(response);
-    this.logger.warn('Le service Verseau a refusé une opération d’export', { operation, status: response.status });
+    this.logger.warn('Le service Verseau a refusé une opération d’export', rejection);
     if ([401, 403, 429, 503].includes(response.status)) {
       throw new ServiceUnavailableException('Le service Verseau est temporairement indisponible.');
-    }
-    if (operation === 'submit' && [400, 422].includes(response.status)) {
-      throw new UnprocessableEntityException('Le service Verseau a refusé les critères de la demande d’export.');
     }
     if (operation === 'file' && [404, 409].includes(response.status)) {
       throw new ConflictException('Le fichier d’export n’est pas disponible.');
@@ -185,6 +194,53 @@ export class VerseauExportClient implements VerseauExportProvider {
       throw new NotFoundException('Export introuvable dans le service Verseau.');
     }
     throw new BadGatewayException('Réponse inattendue du service Verseau.');
+  }
+
+  private async readRejectionReason(response: Response, apiKey: string): Promise<string | undefined> {
+    try {
+      const body = await this.readResponseText(response);
+      const contentType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+      let reason: string | undefined;
+      if (contentType === 'text/plain') {
+        reason = body;
+      } else {
+        const payload: unknown = JSON.parse(body);
+        if (typeof payload === 'object' && payload !== null) {
+          const { errors, detail, message, title, error } = payload as Record<string, unknown>;
+          if (Array.isArray(errors)) {
+            reason = errors
+              .map((entry: unknown) => {
+                if (typeof entry !== 'object' || entry === null) {
+                  return '';
+                }
+                const { code, message } = entry as Record<string, unknown>;
+                return [code, message]
+                  .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+                  .map((value) => value.trim())
+                  .join(': ');
+              })
+              .filter(Boolean)
+              .join('; ');
+          }
+          reason ||= [detail, message, title, error].find(
+            (value): value is string => typeof value === 'string' && value.trim().length > 0,
+          );
+        }
+      }
+      const redacted = apiKey ? reason?.replaceAll(apiKey, '[masqué]') : reason;
+      return redacted?.replace(/\s+/g, ' ').trim().slice(0, MAX_REJECTION_REASON_LENGTH) || undefined;
+    } catch {
+      // An unreadable error body must not change how a rejected export is handled.
+      return undefined;
+    }
+  }
+
+  private async readResponseText(response: Response): Promise<string> {
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of this.readBody(response, MAX_RESPONSE_TEXT_BYTES)) {
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks).toString('utf8');
   }
 
   private async discard(response: Response): Promise<void> {

@@ -120,12 +120,7 @@ export class AutosurveillanceExportRepository implements AutosurveillanceExportG
     };
   }
 
-  private toJob({
-    user: _user,
-    createdAt: _createdAt,
-    updatedAt: _updatedAt,
-    ...job
-  }: AutosurveillanceExportEntity): ExportJob {
+  private toJob({ user: _user, updatedAt: _updatedAt, ...job }: AutosurveillanceExportEntity): ExportJob {
     return job;
   }
 }

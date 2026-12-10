@@ -2,7 +2,6 @@ import { Inject, Injectable, UnprocessableEntityException } from '@nestjs/common
 import { randomUUID } from 'node:crypto';
 import {
   AutosurveillanceExportGateway,
-  EXPORT_TTL_MS,
   type ExportJob,
   type ExportJobData,
   type ExportProgress,
@@ -10,6 +9,7 @@ import {
 import { VerseauExportProvider } from '@dossier/autosurveillanceExport/verseauExport.provider';
 import { QueueName, type Queue, type QueueJob } from '@queue/queue';
 import { S3 } from '@s3/s3';
+import { LoggerService } from '@shared/logger/logger.service';
 
 type ExportQueue =
   | QueueName.start_export_xml
@@ -18,9 +18,9 @@ type ExportQueue =
   | QueueName.cleanup_export_xml;
 
 const FAILED: ExportProgress = { status: 'failed', queueJobId: null, file: null };
-const FAST_POLL_PERIOD_MS = 5 * 60 * 1_000;
-const FAST_POLL_INTERVAL_MS = 5_000;
-const SLOW_POLL_INTERVAL_MS = 60_000;
+const POLL_INTERVAL_MS = 15_000;
+const MAX_POLL_DURATION_MS = 60 * 60 * 1_000;
+const MAX_POLL_COUNT = 240;
 
 @Injectable()
 export class AutosurveillanceExportProcessorService {
@@ -28,7 +28,10 @@ export class AutosurveillanceExportProcessorService {
     @Inject(AutosurveillanceExportGateway) private readonly exports: AutosurveillanceExportGateway,
     @Inject(VerseauExportProvider) private readonly verseauExportProvider: VerseauExportProvider,
     @Inject(S3) private readonly s3: S3,
-  ) {}
+    private readonly logger: LoggerService,
+  ) {
+    this.logger.setContext(AutosurveillanceExportProcessorService.name);
+  }
 
   async process(queue: ExportQueue, job: QueueJob<ExportJobData>): Promise<void> {
     const { exportId } = job.data;
@@ -46,13 +49,20 @@ export class AutosurveillanceExportProcessorService {
     }
     await this.exports.advance(exportId, jobId, async (request, send) => {
       signal.throwIfAborted();
+      if (Date.now() >= this.pollDeadline(request)) {
+        return FAILED;
+      }
+
       switch (queue) {
         case QueueName.finalize_export_xml_failure:
           return FAILED;
         case QueueName.start_export_xml:
           return this.start(request, send, signal);
-        case QueueName.poll_export_xml:
-          return this.poll(request, objectKey, send, signal);
+        case QueueName.poll_export_xml: {
+          // A retry can repeat the upstream status request, so it counts toward the same limit.
+          const pollNumber = (job.data.pollCount ?? 0) + (job.retryCount ?? 0) + 1;
+          return this.poll(request, objectKey, send, signal, pollNumber);
+        }
       }
     });
   }
@@ -78,14 +88,26 @@ export class AutosurveillanceExportProcessorService {
     objectKey: string,
     send: Queue['send'],
     signal: AbortSignal,
+    pollNumber: number,
   ): Promise<ExportProgress> {
+    if (pollNumber > MAX_POLL_COUNT) {
+      return FAILED;
+    }
+
     const status = await this.verseauExportProvider.getStatus(job.verseauExportId, signal);
     signal.throwIfAborted();
+    this.logger.log('État de l’export XML renvoyé par Verseau', {
+      queueName: QueueName.poll_export_xml,
+      exportId: job.id,
+      verseauExportId: job.verseauExportId,
+      status,
+      pollNumber,
+    });
     if (status === 'failed') {
       return FAILED;
     }
     if (status === 'pending') {
-      return this.schedulePoll(job, send, signal);
+      return this.schedulePoll(job, send, signal, pollNumber);
     }
 
     const { stream, filename, type } = await this.verseauExportProvider.download(job.verseauExportId, signal);
@@ -98,19 +120,30 @@ export class AutosurveillanceExportProcessorService {
     return { status: 'ready', queueJobId: null, file: { objectKey, filename, type } };
   }
 
-  private async schedulePoll(job: ExportJob, send: Queue['send'], signal: AbortSignal): Promise<ExportProgress> {
+  private async schedulePoll(
+    job: ExportJob,
+    send: Queue['send'],
+    signal: AbortSignal,
+    pollCount = 0,
+  ): Promise<ExportProgress> {
     signal.throwIfAborted();
     const now = Date.now();
-    const expiresAt = job.expiresAt.getTime();
-    const elapsed = now - (expiresAt - EXPORT_TTL_MS);
-    const delay = elapsed < FAST_POLL_PERIOD_MS ? FAST_POLL_INTERVAL_MS : SLOW_POLL_INTERVAL_MS;
+    const deadline = this.pollDeadline(job);
+    if (pollCount >= MAX_POLL_COUNT || now >= deadline) {
+      return FAILED;
+    }
+
     const queueJobId = randomUUID();
     await send<ExportJobData>(
       QueueName.poll_export_xml,
-      { exportId: job.id },
-      { id: queueJobId, startAfter: new Date(Math.min(now + delay, expiresAt)) },
+      { exportId: job.id, pollCount },
+      { id: queueJobId, startAfter: new Date(Math.min(now + POLL_INTERVAL_MS, deadline)) },
     );
     signal.throwIfAborted();
     return { status: 'pending', queueJobId, file: null };
+  }
+
+  private pollDeadline(job: ExportJob): number {
+    return Math.min(job.createdAt.getTime() + MAX_POLL_DURATION_MS, job.expiresAt.getTime());
   }
 }
