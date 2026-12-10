@@ -81,10 +81,6 @@ export class RoseauRepository implements RoseauGateway {
     return this.steuRepository.find();
   }
 
-  async findSteuBySandreCda(sandreCda: string): Promise<SteuEntity | null> {
-    return this.steuRepository.findOne({ where: { steuSandreCda: sandreCda } });
-  }
-
   async findAgenceEauNomBySteuCode(ouvrageDepollutionCode: string): Promise<string | null> {
     if (!ouvrageDepollutionCode.trim()) {
       return null;
@@ -158,10 +154,6 @@ export class RoseauRepository implements RoseauGateway {
     }));
   }
 
-  async findCxnAdmBySteuAndItv(steuCdn: number, itvCdn: number): Promise<CxnadmEntity | null> {
-    return this.cxnadmRepository.findOne({ where: { moSteuCdn: steuCdn, steuItvCdn: itvCdn } });
-  }
-
   async checkMoSteuLinksBatch(links: { steuCdn: number; itvCdn: number }[]): Promise<Set<string>> {
     if (links.length === 0) {
       return new Set();
@@ -226,10 +218,6 @@ export class RoseauRepository implements RoseauGateway {
     return result;
   }
 
-  async findTlrefByRfaAndCda(trlRfa: string, tlrefEltCda: string): Promise<TlrefEntity | null> {
-    return this.tlrefRepository.findOne({ where: { trlRfa: trlRfa, tlrefEltCda: tlrefEltCda } });
-  }
-
   async findExistingTlrefCodes(codes: TlrefCode[]): Promise<TlrefCode[]> {
     if (codes.length === 0) {
       return [];
@@ -264,17 +252,6 @@ export class RoseauRepository implements RoseauGateway {
       .where('scl.scl_sandre_cda IN (:...cdScls)', { cdScls })
       .getRawMany<{ cd_scl: string; cd_aga: string }>();
     return new Set(rows.map((r) => `${r.cd_scl.trim()}:${r.cd_aga.trim()}`));
-  }
-
-  async findCapaciteNominaleBySteuSandreAndYear(steuSandreCda: string, year: number): Promise<number | null> {
-    const result = await this.cpyRepository
-      .createQueryBuilder('cpy')
-      .select('cpy.cpy_eh_trait_nom_cap_mt', 'capacite_nominale')
-      .innerJoin(SteuEntity, 'steu', 'steu.steu_cdn = cpy.steu_cdn')
-      .where('steu.steu_sandre_cda = :steuSandreCda', { steuSandreCda })
-      .andWhere('cpy.cpy_an = :year', { year })
-      .getRawOne<{ capacite_nominale: number | null }>();
-    return result?.capacite_nominale ?? null;
   }
 
   async findCapaciteNominaleBatch(steuSandreCdas: string[], year: number): Promise<CapaciteNominaleBySandreCda[]> {

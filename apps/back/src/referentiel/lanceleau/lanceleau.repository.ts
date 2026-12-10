@@ -54,10 +54,6 @@ export class LanceleauRepository implements LanceleauGateway {
     };
   }
 
-  async findItvByRfa(itvRfa: string): Promise<ItvEntity | null> {
-    return this.itvRepository.findOne({ where: { itvRfa } });
-  }
-
   async findItvBatchByRfas(rfas: string[]): Promise<ItvCdnByRfa[]> {
     if (rfas.length === 0) {
       return [];
@@ -67,10 +63,6 @@ export class LanceleauRepository implements LanceleauGateway {
       .where('itv.itv_rfa IN (:...rfas)', { rfas })
       .getMany();
     return rows.map((itv) => ({ intervenantSiret: itv.itvRfa, intervenantId: itv.itvCdn }));
-  }
-
-  async findSupByRfa(supRfa: string): Promise<SupEntity | null> {
-    return this.supRepository.findOne({ where: { supRfa } });
   }
 
   async findExistingSupRfas(rfas: string[]): Promise<Set<string>> {
@@ -89,18 +81,6 @@ export class LanceleauRepository implements LanceleauGateway {
       [rfas],
     );
     return new Set(rows.map(({ position }) => rfas[position - 1]));
-  }
-
-  async findFanByRfa(fanRfa: string): Promise<FanEntity | null> {
-    return this.fanRepository.findOne({ where: { fanRfa } });
-  }
-
-  async findParByRfa(parRfa: string): Promise<ParEntity | null> {
-    return this.parRepository.findOne({ where: { parRfa } });
-  }
-
-  async findUrfByRfa(urfRfa: string): Promise<UrfEntity | null> {
-    return this.urfRepository.findOne({ where: { urfRfa } });
   }
 
   findExistingFanRfas(rfas: string[]): Promise<Set<string>> {
