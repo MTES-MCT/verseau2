@@ -1,0 +1,12 @@
+{
+  "extends": "../../apps/back/tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true,
+    "paths": {
+      "@testcontainers/postgresql": ["../../apps/back/node_modules/@testcontainers/postgresql"],
+      "typeorm": ["../../apps/back/node_modules/typeorm"]
+    }
+  },
+  "include": ["*.ts"]
+}
