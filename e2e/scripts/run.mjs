@@ -36,6 +36,7 @@ const env = {
   S3_ACCESS_KEY: 'e2e',
   S3_SECRET_KEY: 'e2e',
   EMAIL_PROVIDER: 'mock',
+  VERSEAU_API_MOCK: 'true',
   SFTP_PROVIDER: 'mock',
   SFTP_AGENCY_PROVIDER: 'mock',
   USE_SANDRE_MOCK: 'true',

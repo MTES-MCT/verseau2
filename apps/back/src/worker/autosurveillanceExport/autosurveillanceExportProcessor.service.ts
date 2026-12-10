@@ -1,4 +1,4 @@
-import { Inject, Injectable, UnprocessableEntityException } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
   AutosurveillanceExportGateway,
@@ -72,13 +72,9 @@ export class AutosurveillanceExportProcessorService {
     if (agCdn === undefined) {
       return FAILED;
     }
-    try {
-      await this.verseauExportProvider.submit(job.verseauExportId, agCdn, form, signal);
-    } catch (error) {
-      if (error instanceof UnprocessableEntityException) {
-        return FAILED;
-      }
-      throw error;
+    const outcome = await this.verseauExportProvider.submit(job.verseauExportId, agCdn, form, signal);
+    if (outcome === 'rejected') {
+      return FAILED;
     }
     return this.schedulePoll(job, send, signal);
   }

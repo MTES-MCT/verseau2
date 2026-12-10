@@ -1,5 +1,4 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { isDeepStrictEqual } from 'node:util';
 import type {
   RouteBody,
@@ -15,14 +14,12 @@ import type { CustomRequest } from '@shared/constants/customRequest';
 import { UserGateway } from '@user/user.gateway';
 import { ROLE, VERSEAU_AUTHORIZED_ROLES } from '@user/user.model';
 import { AutosurveillanceExportGateway, EXPORT_TTL_MS, type ExportForm } from './autosurveillanceExport.gateway';
-import { getVerseauExportBaseUrl, isVerseauExportMock } from './verseauExport.config';
 
 @Injectable()
 export class AutosurveillanceExportService {
   constructor(
     @Inject(AutosurveillanceExportGateway) private readonly jobs: AutosurveillanceExportGateway,
     @Inject(S3) private readonly s3: S3,
-    private readonly config: ConfigService,
     private readonly masa: MasaProvider,
     @Inject(UserGateway) private readonly users: UserGateway,
   ) {}
@@ -61,9 +58,6 @@ export class AutosurveillanceExportService {
     req: CustomRequest,
     { requestId, ...form }: RouteBody<typeof submitAutosurveillanceExport>,
   ): Promise<RouteResponse<typeof submitAutosurveillanceExport>> {
-    if (!isVerseauExportMock(this.config)) {
-      getVerseauExportBaseUrl(this.config);
-    }
     const { userId, agCdn, canExportQualified } = await this.currentAccess(req);
     this.checkFormAccess(req, form, canExportQualified);
 

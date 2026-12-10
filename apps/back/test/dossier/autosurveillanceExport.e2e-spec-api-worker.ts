@@ -4,8 +4,6 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { createMock } from '@golevelup/ts-jest';
 import { randomUUID } from 'node:crypto';
-import { createServer, type IncomingMessage } from 'node:http';
-import { once } from 'node:events';
 import { DataSource } from 'typeorm';
 import { ulid } from 'ulid';
 import { PgBoss } from 'pg-boss';
@@ -116,13 +114,14 @@ const form = (): RouteBody<typeof submitAutosurveillanceExport> => ({
   rsde: false,
 });
 
+const upstreamBaseUrl = new URL('https://verseau.example.test/verseau-api/');
 const upstreamPath = '/verseau-api/api/v1/export-xml';
 const cookie = 'access_token=owner-session';
 const testApiKey = 'mock-upstream-api-key';
 
 interface UpstreamCall {
-  url?: string;
-  headers: IncomingMessage['headers'];
+  url: string;
+  headers: Record<string, string>;
   body?: unknown;
 }
 
@@ -140,7 +139,6 @@ describe('Autosurveillance export HTTP lifecycle', () => {
   let boss: PgBoss;
   let config: ConfigServiceTestMock;
   let database: DataSource;
-  let upstreamBaseUrl: string;
   let upstreamStatus: string;
   let statusId: string | undefined;
   let fileType: string;
@@ -153,38 +151,35 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     verseauExportId: randomUUID(),
     ...form(),
   }));
-  const fakeUpstream = createServer((req, res) => {
-    let bodyText = '';
-    req.setEncoding('utf8');
-    req.on('data', (chunk: string) => {
-      bodyText += chunk;
-    });
-    req.on('end', () => {
-      try {
-        const body: unknown = bodyText ? JSON.parse(bodyText) : undefined;
-        calls.push({ url: req.url, headers: req.headers, body });
-        const upstreamId = req.url?.split('/').at(-2);
-        if (req.method === 'POST' && req.url === upstreamPath) {
-          res.writeHead(submissionReplies.shift() ?? 200).end();
-        } else if (req.url?.endsWith('/status')) {
-          const status = {
-            exportId: statusId ?? upstreamId,
-            status: upstreamStatus,
-            timestamp: '2025-12-31T12:00:00Z',
-          };
-          res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(status));
-        } else if (req.url?.endsWith('/file')) {
-          res
-            .writeHead(200, { 'Content-Type': fileType, 'Content-Disposition': disposition })
-            .end('<Autosurveillance/>');
-        } else {
-          res.writeHead(404).end();
-        }
-      } catch {
-        res.writeHead(500).end();
-      }
-    });
-  });
+  const fakeUpstream = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.origin !== upstreamBaseUrl.origin) {
+      return Promise.reject(new Error(`Unexpected upstream URL: ${url.origin}`));
+    }
+
+    const path = `${url.pathname}${url.search}`;
+    const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    calls.push({ url: path, headers: Object.fromEntries(new Headers(init?.headers)), body });
+    if (init?.method === 'POST' && path === upstreamPath) {
+      return Promise.resolve(new Response(null, { status: submissionReplies.shift() ?? 200 }));
+    }
+    if (path.endsWith('/status')) {
+      const status = {
+        exportId: statusId ?? path.split('/').at(-2),
+        status: upstreamStatus,
+        timestamp: '2025-12-31T12:00:00Z',
+      };
+      return Promise.resolve(new Response(JSON.stringify(status), { headers: { 'Content-Type': 'application/json' } }));
+    }
+    if (path.endsWith('/file')) {
+      return Promise.resolve(
+        new Response('<Autosurveillance/>', {
+          headers: { 'Content-Type': fileType, 'Content-Disposition': disposition },
+        }),
+      );
+    }
+    return Promise.resolve(new Response(null, { status: 404 }));
+  };
 
   async function createApp(testConfig: ConfigServiceTestMock): Promise<INestApplication<App>> {
     const moduleRef = await Test.createTestingModule({
@@ -288,16 +283,8 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     } finally {
       await legacyDatabase.destroy();
     }
-    fakeUpstream.listen(0, '127.0.0.1');
-    await once(fakeUpstream, 'listening');
-    const address = fakeUpstream.address();
-    if (!address || typeof address === 'string') {
-      throw new Error('Fake upstream failed to listen');
-    }
-
-    upstreamBaseUrl = `http://127.0.0.1:${address.port}/verseau-api/`;
     config = makeConfig({
-      VERSEAU_EXPORT_BASE_URL: upstreamBaseUrl,
+      VERSEAU_EXPORT_BASE_URL: upstreamBaseUrl.toString(),
       X_GRAVITEE_API_KEY: testApiKey,
     });
     app = await createApp(config);
@@ -309,6 +296,7 @@ describe('Autosurveillance export HTTP lifecycle', () => {
 
   beforeEach(async () => {
     await boss.deleteAllJobs();
+    jest.spyOn(globalThis, 'fetch').mockImplementation(fakeUpstream);
     s3.reset();
     calls.length = 0;
     submissionReplies.length = 0;
@@ -347,13 +335,13 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     );
   });
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   afterAll(async () => {
     await worker?.close();
     await app?.close();
-    if (fakeUpstream.listening) {
-      fakeUpstream.close();
-      await once(fakeUpstream, 'close');
-    }
   });
 
   const submit = (body: object, session = cookie, application = app) =>
@@ -736,21 +724,25 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it.each([null, '  '])('reports 503 without an upstream call when the base URL is %j', async (baseUrl) => {
-    config.set('VERSEAU_EXPORT_BASE_URL', baseUrl);
-    const upstreamFetch = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected upstream fetch'));
+  const missingBaseUrlMessage = 'Le téléchargement des données d’autosurveillance n’est pas configuré.';
+  const missingApiKeyMessage = 'X_GRAVITEE_API_KEY doit être renseignée lorsque VERSEAU_API_MOCK=false.';
+  it.each([
+    ['VERSEAU_EXPORT_BASE_URL', null, missingBaseUrlMessage],
+    ['VERSEAU_EXPORT_BASE_URL', '  ', missingBaseUrlMessage],
+    ['X_GRAVITEE_API_KEY', null, missingApiKeyMessage],
+    ['X_GRAVITEE_API_KEY', '  ', missingApiKeyMessage],
+  ])('reports 503 without an upstream call when %s is %j', async (key, value, message) => {
+    const previousValue = config.get(key);
+    config.set(key, value);
     try {
       await submit(form())
         .expect(503)
         .expect(({ body }) => {
-          expect(body).toMatchObject({
-            message: 'Le téléchargement des données d’autosurveillance n’est pas configuré.',
-          });
+          expect(body).toMatchObject({ message });
         });
-      expect(upstreamFetch).not.toHaveBeenCalled();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
     } finally {
-      upstreamFetch.mockRestore();
-      config.set('VERSEAU_EXPORT_BASE_URL', upstreamBaseUrl);
+      config.set(key, previousValue);
     }
   });
 

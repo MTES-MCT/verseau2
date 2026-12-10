@@ -1,5 +1,4 @@
-import { BadGatewayException, ConflictException, UnprocessableEntityException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { BadGatewayException, ConflictException } from '@nestjs/common';
 import { LoggerService } from '@shared/logger/logger.service';
 import type { ExportForm } from './autosurveillanceExport.gateway';
 import { VerseauExportClient } from './verseauExport.client';
@@ -17,13 +16,7 @@ describe(VerseauExportClient.name, () => {
     rsde: false,
   };
   const logger = new LoggerService();
-  const client = new VerseauExportClient(
-    new ConfigService({
-      VERSEAU_EXPORT_BASE_URL: 'https://verseau.example.test/',
-      X_GRAVITEE_API_KEY: apiKey,
-    }),
-    logger,
-  );
+  const client = new VerseauExportClient({ baseUrl: new URL('https://verseau.example.test/'), apiKey }, logger);
   const warning = 'Le service Verseau a refusé la demande de génération de l’export XML';
 
   afterEach(() => {
@@ -36,7 +29,7 @@ describe(VerseauExportClient.name, () => {
   ] as const)('sends the Verseau submission payload for %s data', async (typeFlux, exportFluxCode) => {
     const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 202 }));
 
-    await client.submit(exportId, 42, { ...form, typeFlux });
+    await expect(client.submit(exportId, 42, { ...form, typeFlux })).resolves.toBe('accepted');
 
     const body = fetch.mock.calls[0]?.[1]?.body;
     expect(typeof body).toBe('string');
@@ -51,6 +44,45 @@ describe(VerseauExportClient.name, () => {
       autosurveillance: true,
       RSDE: false,
     });
+  });
+
+  it.each([
+    ['En cours de traitement', 'pending'],
+    ['Terminé', 'ready'],
+    ['Erreur', 'failed'],
+  ])('maps a successful Verseau status of %s to %s', async (status, expected) => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ exportId, status })));
+
+    await expect(client.getStatus(exportId)).resolves.toBe(expected);
+  });
+
+  it('rejects a successful status response for another export', async () => {
+    const body = JSON.stringify({ exportId: '00000000-0000-4000-8000-000000000001', status: 'READY' });
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body));
+
+    await expect(client.getStatus(exportId)).rejects.toBeInstanceOf(BadGatewayException);
+  });
+
+  it('streams the export with a fallback filename when the suggested extension is invalid', async () => {
+    const xml = '<Autosurveillance/>';
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(xml, {
+        headers: {
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="command.exe"',
+        },
+      }),
+    );
+
+    const { filename, type, stream } = await client.download(exportId, new AbortController().signal);
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) {
+      chunks.push(chunk as Buffer);
+    }
+
+    expect(filename).toBe(`autosurveillance-${exportId}.xml`);
+    expect(type).toBe('application/xml');
+    expect(Buffer.concat(chunks).toString('utf8')).toBe(xml);
   });
 
   it('logs the validation errors reported by Verseau without logging the echoed export request', async () => {
@@ -71,7 +103,7 @@ describe(VerseauExportClient.name, () => {
     );
     const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
 
-    await expect(client.submit(exportId, 42, form)).rejects.toBeInstanceOf(UnprocessableEntityException);
+    await expect(client.submit(exportId, 42, form)).resolves.toBe('rejected');
 
     expect(warn).toHaveBeenCalledWith(warning, {
       operation: 'submit',
@@ -98,7 +130,7 @@ describe(VerseauExportClient.name, () => {
     );
     const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
 
-    await expect(client.submit(exportId, 42, form)).rejects.toBeInstanceOf(UnprocessableEntityException);
+    await expect(client.submit(exportId, 42, form)).resolves.toBe('rejected');
 
     expect(warn).toHaveBeenCalledWith(warning, {
       operation: 'submit',
@@ -181,7 +213,7 @@ describe(VerseauExportClient.name, () => {
     );
     const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
 
-    await expect(client.submit(exportId, 42, form)).rejects.toBeInstanceOf(UnprocessableEntityException);
+    await expect(client.submit(exportId, 42, form)).resolves.toBe('rejected');
 
     expect(warn).toHaveBeenCalledWith(warning, {
       operation: 'submit',
@@ -202,7 +234,7 @@ describe(VerseauExportClient.name, () => {
       );
       const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
 
-      await expect(client.submit(exportId, 42, form)).rejects.toBeInstanceOf(UnprocessableEntityException);
+      await expect(client.submit(exportId, 42, form)).resolves.toBe('rejected');
 
       expect(warn).toHaveBeenCalledWith(warning, {
         operation: 'submit',

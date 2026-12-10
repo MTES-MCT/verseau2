@@ -41,7 +41,7 @@ describe(AutosurveillanceExportProcessorService.name, () => {
     const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
     const exports = createMock<AutosurveillanceExportGateway>();
     const verseau = createMock<VerseauExportProvider>();
-    const submit = jest.spyOn(verseau, 'submit').mockResolvedValue(undefined);
+    const submit = jest.spyOn(verseau, 'submit').mockResolvedValue('accepted');
     const getStatus = jest.spyOn(verseau, 'getStatus').mockResolvedValue('pending');
     const send = jest.fn<ReturnType<Queue['send']>, Parameters<Queue['send']>>().mockResolvedValue('next-job');
     const save = jest.fn<void, [ExportProgress]>();
@@ -77,6 +77,37 @@ describe(AutosurveillanceExportProcessorService.name, () => {
       { exportId: request.id, pollCount: 0 },
       expect.objectContaining({ startAfter: new Date('2026-12-10T15:00:15Z') }),
     );
+  });
+
+  it('marks a rejected submission as failed without scheduling a poll', async () => {
+    const { processor, submit, send, save } = setup();
+    submit.mockResolvedValue('rejected');
+
+    await processor.process(QueueName.start_export_xml, {
+      id: 'job-id',
+      name: QueueName.start_export_xml,
+      data: { exportId: request.id },
+    });
+
+    expect(send).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledWith(failed);
+  });
+
+  it('lets the queue retry a technical submission failure', async () => {
+    const { processor, submit, send, save } = setup();
+    const error = new Error('Verseau unavailable');
+    submit.mockRejectedValue(error);
+
+    await expect(
+      processor.process(QueueName.start_export_xml, {
+        id: 'job-id',
+        name: QueueName.start_export_xml,
+        data: { exportId: request.id },
+      }),
+    ).rejects.toBe(error);
+
+    expect(send).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
   });
 
   it.each([
