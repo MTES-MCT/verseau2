@@ -1765,6 +1765,96 @@ describe('ControleMetierV2Service (e2e)', () => {
     });
   });
 
+  it('preserves V2 capacity thresholds and skips stations without a capacity for the reference year', async () => {
+    const stations = [
+      { id: 1, code: 'STEU_2000', date: '2024-06-01', capacity: 2000, previousCapacity: 10000 },
+      { id: 2, code: 'STEU_10000', date: '2024-06-02', capacity: 10000, previousCapacity: 9999 },
+      { id: 3, code: 'STEU_NO_CAPACITY', date: '2024-06-03', capacity: null, previousCapacity: 10000 },
+    ];
+    for (const { id, code, capacity, previousCapacity } of stations) {
+      await seedSteu(dataSource, id, code);
+      await seedCpy(dataSource, id * 2 - 1, id, 2023, previousCapacity);
+      if (capacity !== null) {
+        await seedCpy(dataSource, id * 2, id, 2024, capacity);
+      }
+    }
+
+    const fctAssainissement = createTestFctAssainissement({
+      scenario: {
+        emetteur: {},
+        codeScenario: SandreScenarioCode.FCT_ASSAIN,
+        versionScenario: SandreScenarioVersion.V4,
+        dateDebutReference: '2024-01-01',
+      },
+      ouvrages: stations.map(({ code, date }) => ({
+        cdOuvrageDepollution: code,
+        pointMesure: [
+          {
+            numeroPointMesure: '1',
+            locGlobalePointMesure: 'A3',
+            prelevement: [
+              {
+                datePrlvt: date,
+                cdSupport: '3',
+                analyse: [
+                  createTestAnalyse(String(CodeParametre.Volume), '13000'),
+                  createTestAnalyse(String(CodeParametre.DBO5), '200'),
+                ],
+              },
+            ],
+          },
+          {
+            numeroPointMesure: '2',
+            locGlobalePointMesure: 'A4',
+            prelevement: [
+              {
+                datePrlvt: date,
+                cdSupport: '3',
+                analyse: [
+                  createTestAnalyse(String(CodeParametre.Volume), '11000'),
+                  createTestAnalyse('7991', '1', { finalite: '11' }),
+                ],
+              },
+            ],
+          },
+        ],
+      })),
+    });
+
+    const results = await controleMetierV2Service.execute(TEST_DEPOT_ID, fctAssainissement);
+
+    expect(results.filter(({ name }) => name === ControleName.CTL051)).toMatchObject([
+      {
+        success: false,
+        error: ErrorCode.E2_051,
+        errorParams: ['STEU_10000', '2024-06-02', '12000.00', '13000', '≥', '11000', '<'],
+        evenementType: EvenementType.AVERTISSEMENT,
+      },
+    ]);
+    expect(results.filter(({ name }) => name === ControleName.CTL060)).toMatchObject([
+      {
+        success: false,
+        error: ErrorCode.E2_060,
+        errorParams: ['STEU_2000', '43333.33', '2000', '3000.00', '2024-06-01'],
+        evenementType: EvenementType.AVERTISSEMENT,
+      },
+      {
+        success: false,
+        error: ErrorCode.E2_060,
+        errorParams: ['STEU_10000', '43333.33', '10000', '15000.00', '2024-06-02'],
+        evenementType: EvenementType.AVERTISSEMENT,
+      },
+    ]);
+    expect(results.filter(({ name }) => name === ControleName.CTL202)).toMatchObject([
+      {
+        success: false,
+        error: ErrorCode.E2_202,
+        errorParams: ['2024-06-02'],
+        evenementType: EvenementType.AVERTISSEMENT,
+      },
+    ]);
+  });
+
   describe('PFAS controls CTL201-CTL210', () => {
     const pfasControlNames = [
       ControleName.CTL201,

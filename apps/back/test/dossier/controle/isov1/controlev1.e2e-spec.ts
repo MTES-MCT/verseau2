@@ -648,7 +648,7 @@ describe('ControleV1Service (e2e)', () => {
         const controles = await controleV1Service.execute('dep_test_ctl006_char', fctAssainissement);
         expect(controles.filter(({ name }) => name === ControleName.CTL006)).toMatchObject([{ success: true }]);
       } finally {
-        await dataSource.query('ALTER TABLE lanceleau.sup ALTER COLUMN sup_rfa TYPE VARCHAR');
+        await dataSource.query('ALTER TABLE lanceleau.sup ALTER COLUMN sup_rfa TYPE bpchar');
       }
     });
   });
@@ -2095,6 +2095,60 @@ describe('ControleV1Service (e2e)', () => {
       const ctl005 = controles.find((c) => c.name === ControleName.CTL005);
       expect(ctl005).toBeDefined();
       expect(ctl005?.success).toBe(true);
+    });
+
+    it('preserves V1 nomenclature verdicts with padded codes and distinct accreditation values', async () => {
+      const steuCode = '0442165S0005';
+      const depotId = 'dep_char_nomenclatures';
+      await seedSteu(dataSource, 1, steuCode);
+      await seedTlref(dataSource, 1, 'LREF_16', 'A3');
+      await seedTlref(dataSource, 2, 'LREF_43', '1');
+      await seedTlref(dataSource, 3, 'LREF_20', '2');
+      await seedTlref(dataSource, 4, 'LREF_44', 'ANALYSE');
+      await seedTlref(dataSource, 5, 'LREF_44', 'PRELVT');
+      await seedPmo(dataSource, 1, 1, '14', 1);
+      await seedSup(dataSource, '3');
+      await seedDepot(dataSource, depotId);
+
+      const analyse = createTestAnalyse('', '123', { inSituAnalyse: '1', accreAna: 'ANALYSE' });
+      const analyseWithWrongLocation = { ...analyse, inSituAnalyse: '2' };
+      const fctAssainissement = createTestFctAssainissement({
+        ouvrages: [
+          {
+            cdOuvrageDepollution: steuCode,
+            pointMesure: [
+              {
+                numeroPointMesure: '14',
+                locGlobalePointMesure: 'A3',
+                prelevement: [
+                  {
+                    cdSupport: '3',
+                    accrePrlvt: 'PRELVT',
+                    analyse: [analyse, analyseWithWrongLocation, analyseWithWrongLocation],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+
+      const controles = await controleV1Service.execute(depotId, fctAssainissement);
+
+      const wrongLocation = {
+        name: ControleName.CTL007,
+        success: false,
+        error: ErrorCode.E2_007,
+        errorParams: ['2'],
+        evenementType: EvenementType.ERREUR,
+      };
+      expect(controles.filter(({ success }) => !success)).toMatchObject([wrongLocation, wrongLocation]);
+      expect(
+        controles.filter(({ name }) => name === ControleName.CTL016 || name === ControleName.CTL036),
+      ).toMatchObject([
+        { name: ControleName.CTL016, success: true },
+        { name: ControleName.CTL036, success: true },
+      ]);
     });
 
     it('CTL004 should pass when exploitant exists in CHAR(n) column', async () => {
