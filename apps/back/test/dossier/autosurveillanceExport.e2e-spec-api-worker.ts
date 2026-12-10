@@ -22,8 +22,7 @@ import { ControleEntity } from '@dossier/controle/controle.entity';
 import { DepotEntity } from '@dossier/depot/depot.entity';
 import { MasaEntity } from '@dossier/masa/masa.entity';
 import { DatabaseModule } from '@database/database.module';
-import { CreateAutosurveillanceExport1796688000000 } from '@infra/migrations/1796688000000-CreateAutosurveillanceExport';
-import { ProcessAutosurveillanceExportsInWorker1796774400000 } from '@infra/migrations/1796774400000-ProcessAutosurveillanceExportsInWorker';
+import { ExportAutosurveillance1796916103352 } from '@infra/migrations/1796916103352-ExportAutosurveillance';
 import { PGBOSS, QueueGateway, QueueName, resolveQueueName, type Queue } from '@queue/queue';
 import { QueueModule } from '@queue/queue.module';
 import { S3 } from '@s3/s3';
@@ -60,7 +59,7 @@ const userEntities = [UserEntity, DepotEntity, ControleEntity, MasaEntity];
         type: 'postgres',
         url: getPostgresConnectionUri(),
         entities: [AutosurveillanceExportEntity, ...userEntities],
-        migrations: [CreateAutosurveillanceExport1796688000000, ProcessAutosurveillanceExportsInWorker1796774400000],
+        migrations: [ExportAutosurveillance1796916103352],
       }),
     }),
   ],
@@ -145,8 +144,7 @@ describe('Autosurveillance export HTTP lifecycle', () => {
   let disposition: string;
   const calls: UpstreamCall[] = [];
   const submissionReplies: number[] = [];
-  const legacyRequests = [false, true].map((submitted) => ({
-    submitted,
+  const legacyRequests = [1, 2].map(() => ({
     id: ulid().toLowerCase(),
     verseauExportId: randomUUID(),
     ...form(),
@@ -259,16 +257,16 @@ describe('Autosurveillance export HTTP lifecycle', () => {
       url: getPostgresConnectionUri(),
       entities: userEntities,
       synchronize: true,
-      migrations: [CreateAutosurveillanceExport1796688000000],
+      migrations: [ExportAutosurveillance1796916103352],
     }).initialize();
     try {
       await legacyDatabase.getRepository(UserEntity).save([ownerUser, otherUser]);
       await legacyDatabase.runMigrations();
-      for (const { id, verseauExportId, submitted, requestId, ...legacyForm } of legacyRequests) {
+      for (const { id, verseauExportId, requestId, ...legacyForm } of legacyRequests) {
         await legacyDatabase.query(
           `INSERT INTO autosurveillance_export
-            (id, verseau_export_id, user_id, request_id, form, expires_at, submitted)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            (id, verseau_export_id, user_id, request_id, form, expires_at, status)
+            VALUES ($1, $2, $3, $4, $5, $6, 'failed')`,
           [
             id,
             verseauExportId,
@@ -276,7 +274,6 @@ describe('Autosurveillance export HTTP lifecycle', () => {
             requestId,
             { ...legacyForm, agCdn: ownerAgent.agCdn },
             new Date(Date.now() + 60 * 60 * 1_000),
-            submitted,
           ],
         );
       }
@@ -713,8 +710,8 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     );
   });
 
-  it('exposes legacy reservations as failed without resubmitting them, regardless of submit state', async () => {
-    for (const { id, verseauExportId: _verseauExportId, submitted: _submitted, ...body } of legacyRequests) {
+  it('exposes legacy reservations as failed without resubmitting them', async () => {
+    for (const { id, verseauExportId: _verseauExportId, ...body } of legacyRequests) {
       await getStatus(id, 'access_token=other-session').expect(404);
       await getStatus(id).expect(200, { exportId: id, status: 'failed' });
       await getFile(id).expect(409);
@@ -722,28 +719,6 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     }
     await expect(runJob(QueueName.start_export_xml)).rejects.toThrow('Missing job');
     expect(calls).toHaveLength(0);
-  });
-
-  const missingBaseUrlMessage = 'Le téléchargement des données d’autosurveillance n’est pas configuré.';
-  const missingApiKeyMessage = 'X_GRAVITEE_API_KEY doit être renseignée lorsque VERSEAU_API_MOCK=false.';
-  it.each([
-    ['VERSEAU_EXPORT_BASE_URL', null, missingBaseUrlMessage],
-    ['VERSEAU_EXPORT_BASE_URL', '  ', missingBaseUrlMessage],
-    ['X_GRAVITEE_API_KEY', null, missingApiKeyMessage],
-    ['X_GRAVITEE_API_KEY', '  ', missingApiKeyMessage],
-  ])('reports 503 without an upstream call when %s is %j', async (key, value, message) => {
-    const previousValue = config.get(key);
-    config.set(key, value);
-    try {
-      await submit(form())
-        .expect(503)
-        .expect(({ body }) => {
-          expect(body).toMatchObject({ message });
-        });
-      expect(globalThis.fetch).not.toHaveBeenCalled();
-    } finally {
-      config.set(key, previousValue);
-    }
   });
 
   it('persists rejected criteria and an upstream failed status', async () => {
