@@ -1,6 +1,5 @@
 import {
   downloadAutosurveillanceExport,
-  getAutosurveillanceExportStatus,
   listAutosurveillanceExports,
   submitAutosurveillanceExport,
   type RouteBody,
@@ -18,15 +17,6 @@ export async function fetchAutosurveillanceExports(query: RouteQuery<typeof list
 export async function requestAutosurveillanceExport(body: AutosurveillanceExportRequest) {
   const response = await apiCall(submitAutosurveillanceExport, { body });
   return submitAutosurveillanceExport.response.parse(response);
-}
-
-export async function fetchAutosurveillanceExportStatus(exportId: string) {
-  const response = await apiCall(getAutosurveillanceExportStatus, { params: { exportId } });
-  const status = getAutosurveillanceExportStatus.response.parse(response);
-  if (status.exportId !== exportId) {
-    throw new Error('Identifiant de téléchargement inattendu.');
-  }
-  return status.status;
 }
 
 export function fetchAutosurveillanceExportFile(exportId: string) {

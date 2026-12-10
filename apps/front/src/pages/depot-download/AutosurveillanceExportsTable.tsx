@@ -19,9 +19,17 @@ const exportStatus = {
   failed: { label: 'Échec', severity: 'error' },
 } as const;
 
-export function AutosurveillanceExportsTable({ accountKey, isActive }: { accountKey: string; isActive: boolean }) {
+export function AutosurveillanceExportsTable({
+  accountKey,
+  isActive,
+  latestExportId,
+}: {
+  accountKey: string;
+  isActive: boolean;
+  latestExportId?: string;
+}) {
   const [page, setPage] = useState(1);
-  const exports = useAutosurveillanceExports(accountKey, page, PAGE_SIZE, isActive);
+  const exports = useAutosurveillanceExports(accountKey, page, PAGE_SIZE, isActive, latestExportId);
   const download = useAutosurveillanceExportDownload();
   const result = exports.data;
   const totalPages = Math.ceil((result?.total ?? 0) / PAGE_SIZE);
