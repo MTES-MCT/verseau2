@@ -27,11 +27,14 @@ import type { PgBoss } from 'pg-boss';
 import { DepotEntity } from '@dossier/depot/depot.entity';
 import {
   AntivirusStatus,
+  ControleName,
+  ControleSandreStatus,
+  ControleStatus,
+  ControleType,
   DepotStatus,
   DepotStep,
-  ControleStatus,
-  ControleSandreStatus,
   ErrorCode,
+  EvenementType,
   MasaStatus,
 } from '@lib/dossier';
 import { MasaWebhookStatus } from '@dossier/masa/masa.model';
@@ -41,6 +44,7 @@ import { S3 } from '@infra/s3/s3';
 import { S3_CLIENT } from '@infra/s3/s3.service';
 import { AgentVerseauClient } from '@infra/agentVerseauClient/agentVerseauClient';
 import { NotificationGateway } from '@notification/notification.gateway';
+import { ROLE } from '@user/user.model';
 import { SandreService } from '@dossier/controle/technique/sandre/sandre.service';
 import { ApiModule } from '../../src/api/api.module';
 import { Authentication } from '@authentication/authentication';
@@ -51,8 +55,23 @@ import { ControleMetierProcessorService } from '@worker/controleMetier/controleM
 import { ControleSandrePollProcessorService } from '@worker/controleSandre/controle-sandre-poll.processor.service';
 
 import { startPostgresContainer, getPostgresConnectionUri } from '../testcontainer.config';
-import { createReferentielDataset, seedScl, seedSteu, seedTlref } from '../createReferentielDataset';
-import { seedUserWithDroits, clearUserWithDroits, seedVSteuSclItv } from '../userWithDroitsDataset.helper';
+import {
+  createReferentielDataset,
+  seedCpy,
+  seedPar,
+  seedPmo,
+  seedScl,
+  seedSteu,
+  seedSup,
+  seedTlref,
+  seedUrf,
+} from '../createReferentielDataset';
+import {
+  seedUserWithDroits,
+  clearUserWithDroits,
+  seedVSteuSclItv,
+  seedOrionRoleForPrincipal,
+} from '../userWithDroitsDataset.helper';
 import { waitForJobCompletion, waitFor, getJobsForDepot } from '../mock/queueTestHelper';
 
 // Import shared mocks for infrastructure dependencies
@@ -102,6 +121,7 @@ describe('Dossier E2E - Real Queue Processing', () => {
   // Test user data matching AuthenticationMockService.getMockUser()
   // itvRfa (SIRET) is required to pass DroitsDepotService.validateDroits()
   const TEST_USER = {
+    prCdn: 1000,
     sub: 'test-user-id',
     email: 'dev@example.com',
     nom: 'Test',
@@ -672,6 +692,166 @@ describe('Dossier E2E - Real Queue Processing', () => {
       const technicalErrors = controles.filter((c) => c.error === ErrorCode.E2_999);
       expect(technicalErrors.length).toBe(0);
     }, 15000);
+
+    describe('Business controls for an uploaded XML with two stations', () => {
+      const smallerSteu = 'TEST_STEU_CAPACITY_SMALL';
+      const largerSteu = 'TEST_STEU_CAPACITY_LARGE';
+      const scl = 'TEST_SCL_CAPACITY';
+      const sampleDate = '2024-06-15';
+
+      beforeAll(async () => {
+        await seedScl(dataSource, 1200, scl);
+        await seedTlref(dataSource, 1200, 'LREF_01', '4');
+        await seedTlref(dataSource, 1201, 'LREF_16', 'A3');
+        await seedTlref(dataSource, 1202, 'LREF_16', 'A4');
+        await seedTlref(dataSource, 1203, 'LREF_20', 'A');
+        await seedTlref(dataSource, 1204, 'LREF_18', '4');
+        await seedSup(dataSource, '3');
+        await seedPar(dataSource, '1552');
+        await seedPar(dataSource, '1313');
+        await seedUrf(dataSource, '120');
+        await seedUrf(dataSource, '162');
+
+        const stations = [
+          { id: 1200, code: smallerSteu, capacity: 3000, previousCapacity: 4000 },
+          { id: 1201, code: largerSteu, capacity: 4000, previousCapacity: 3000 },
+        ];
+        for (const { id, code, capacity, previousCapacity } of stations) {
+          await seedSteu(dataSource, id, code, { steuEncoursAn: 2024 });
+          await seedPmo(dataSource, id * 10 + 3, id, '1', 1201);
+          await seedPmo(dataSource, id * 10 + 4, id, '2', 1202);
+          await seedCpy(dataSource, id * 10 + 3, id, 2023, previousCapacity);
+          await seedCpy(dataSource, id * 10 + 4, id, 2024, capacity);
+        }
+      });
+
+      function stationXml(code: string, analysisStatus: string): string {
+        const points = [
+          { number: '1', location: 'A3', volume: 4000 },
+          { number: '2', location: 'A4', volume: 3500 },
+        ];
+        return `<OuvrageDepollution>
+          <CdOuvrageDepollution>${code}</CdOuvrageDepollution>
+          <TypeOuvrageDepollution>4</TypeOuvrageDepollution>
+          ${points
+            .map(
+              ({ number, location, volume }) => `<PointMesure>
+                <NumeroPointMesure>${number}</NumeroPointMesure>
+                <LocGlobalePointMesure>${location}</LocGlobalePointMesure>
+                <Prlvt>
+                  <DatePrlvt>${sampleDate}</DatePrlvt>
+                  <Support><CdSupport>3</CdSupport></Support>
+                  <Analyse>
+                    <RsAnalyse>${volume}</RsAnalyse>
+                    <StatutRsAnalyse>${analysisStatus}</StatutRsAnalyse>
+                    <QualRsAnalyse>4</QualRsAnalyse>
+                    <Parametre><CdParametre>1552</CdParametre></Parametre>
+                    <UniteMesure><CdUniteMesure>120</CdUniteMesure></UniteMesure>
+                  </Analyse>
+                  <Analyse>
+                    <RsAnalyse>200</RsAnalyse>
+                    <StatutRsAnalyse>A</StatutRsAnalyse>
+                    <QualRsAnalyse>4</QualRsAnalyse>
+                    <Parametre><CdParametre>1313</CdParametre></Parametre>
+                    <UniteMesure><CdUniteMesure>162</CdUniteMesure></UniteMesure>
+                  </Analyse>
+                </Prlvt>
+              </PointMesure>`,
+            )
+            .join('')}
+        </OuvrageDepollution>`;
+      }
+
+      it.each([
+        { status: 'A', rejected: false, outcome: 'sends the depot to SANDRE despite the V2 warnings' },
+        { status: '4', rejected: true, outcome: 'rejects the depot and retains both occurrences of the V1 error' },
+      ])(
+        '$outcome',
+        async ({ status, rejected }) => {
+          await seedVSteuSclItv(dataSource, smallerSteu, scl, TEST_USER.itvRfa);
+          await seedVSteuSclItv(dataSource, largerSteu, '', TEST_USER.itvRfa);
+          if (rejected) {
+            // A non-standard analysis status makes this a flux qualifié, which requires an expert bassin.
+            await seedOrionRoleForPrincipal(dataSource, TEST_USER.prCdn, ROLE.EXPERT_BASSIN_VERSEAU);
+          }
+
+          // Both stations have the same measurements. Only the smaller one exceeds the volume threshold.
+          // Code "4" exists as a qualification (LREF_18), but not as a status (LREF_20).
+          const xml = validXmlWithRights
+            .replace(
+              /<OuvrageDepollution>[\s\S]*?<\/OuvrageDepollution>/,
+              `${stationXml(smallerSteu, 'A')}\n${stationXml(largerSteu, status)}`,
+            )
+            .replace(TEST_SCL_CODE, scl);
+          const depotId = await uploadXmlDepot(xml, `business-controls-status-${status}.xml`);
+
+          const processJob = await waitForJobCompletion(dataSource, QueueName.process_file, depotId, {
+            timeoutMs: 6000,
+            pollIntervalMs: 200,
+          });
+          expect(processJob.status).toBe('completed');
+          await expect(findDepotOrFail(depotId)).resolves.toMatchObject({ error: null });
+
+          const controlJob = await waitForJobCompletion(dataSource, QueueName.controle_metier, depotId, {
+            timeoutMs: 10000,
+            pollIntervalMs: 200,
+          });
+          expect(controlJob.status).toBe('completed');
+
+          const controles = await dataSource.getRepository(ControleEntity).findBy({ depotId });
+          const statuses = controles.filter(({ name }) => name === ControleName.CTL008);
+          const statusError = {
+            type: ControleType.CONTROLE_V1,
+            success: false,
+            error: ErrorCode.E2_008,
+            errorParams: ['4'],
+            evenementType: EvenementType.ERREUR,
+          };
+          expect(statuses).toMatchObject(
+            rejected ? [statusError, statusError] : [{ type: ControleType.CONTROLE_V1, success: true }],
+          );
+          expect(controles.filter(({ evenementType }) => evenementType === EvenementType.ERREUR)).toEqual(
+            rejected ? statuses : [],
+          );
+          expect(controles.filter(({ name }) => name === ControleName.CTL051)).toMatchObject([
+            {
+              type: ControleType.CONTROLE_V2,
+              success: false,
+              error: ErrorCode.E2_051,
+              errorParams: [smallerSteu, sampleDate, '3600.00', '4000', '≥', '3500', '<'],
+              evenementType: EvenementType.AVERTISSEMENT,
+            },
+          ]);
+          const pollutionWarnings = controles.filter(({ name }) => name === ControleName.CTL060);
+          expect(pollutionWarnings).toHaveLength(2);
+          for (const [code, capacity, threshold] of [
+            [smallerSteu, '3000', '4500.00'],
+            [largerSteu, '4000', '6000.00'],
+          ]) {
+            expect(pollutionWarnings.find(({ errorParams }) => errorParams?.[0] === code)).toMatchObject({
+              type: ControleType.CONTROLE_V2,
+              success: false,
+              error: ErrorCode.E2_060,
+              errorParams: [code, '13333.33', capacity, threshold, sampleDate],
+              evenementType: EvenementType.AVERTISSEMENT,
+            });
+          }
+
+          const followUpQueue = rejected ? QueueName.diffusion_rapport : QueueName.send_to_sftp;
+          const followUp = await waitForJobCompletion(dataSource, followUpQueue, depotId, {
+            timeoutMs: 10000,
+            pollIntervalMs: 200,
+          });
+          expect(followUp.status).toBe('completed');
+          await expect(findDepotOrFail(depotId)).resolves.toMatchObject({
+            controleStatus: rejected ? ControleStatus.FAILED : ControleStatus.SUCCESS,
+          });
+          const sandreJobs = await getJobsForDepot(dataSource, QueueName.controle_sandre_upload, depotId);
+          expect(sandreJobs).toHaveLength(rejected ? 0 : 1);
+        },
+        15000,
+      );
+    });
 
     it('should generate and send rapport when controle v1 and v2 pass but sandre fails', async () => {
       await seedVSteuSclItv(dataSource, SANDRE_FAILED_STEU_CODE, SANDRE_FAILED_SCL_CODE, TEST_USER.itvRfa);

@@ -250,13 +250,9 @@ export class QueueTestMock implements Queue {
  * Mock for RoseauGateway.
  */
 export class RoseauGatewayTestMock {
-  findSteuBySandreCda = jest.fn().mockResolvedValue(null);
-  findCxnAdmBySteuAndItv = jest.fn().mockResolvedValue(null);
   findChargeEntranteMaxComparisonBatch = jest.fn().mockResolvedValue([]);
 
   reset(): void {
-    this.findSteuBySandreCda.mockClear().mockResolvedValue(null);
-    this.findCxnAdmBySteuAndItv.mockClear().mockResolvedValue(null);
     this.findChargeEntranteMaxComparisonBatch.mockClear().mockResolvedValue([]);
   }
 }

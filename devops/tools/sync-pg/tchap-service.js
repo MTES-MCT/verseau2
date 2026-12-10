@@ -1,4 +1,4 @@
-const { MatrixClient } = require('matrix-bot-sdk');
+const { MatrixClient } = require('@vector-im/matrix-bot-sdk');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { getErrorDiagnostics, TchapDeliveryError } = require('./tchap-diagnostics');
 
@@ -83,7 +83,7 @@ class TchapService {
     this.client = new MatrixClientClass(config.homeserverUrl, config.accessToken);
 
     const doRequest = this.client.doRequest.bind(this.client);
-    this.client.doRequest = (method, endpoint, qs, body, timeout, raw, contentType, noEncoding) =>
+    this.client.doRequest = (method, endpoint, qs, body, timeout, raw, contentType, noEncoding, options) =>
       doRequest(
         method,
         endpoint,
@@ -93,6 +93,7 @@ class TchapService {
         raw,
         contentType,
         noEncoding,
+        options,
       );
   }
 
@@ -119,7 +120,7 @@ class TchapService {
           throw error;
         }
       } catch (error) {
-        const retryable = error?.code === 'ETIMEDOUT' && error?.connect === true;
+        const retryable = error?.code === 'UND_ERR_CONNECT_TIMEOUT';
         if (!retryable || attempt === IDENTITY_CHECK_MAX_ATTEMPTS) {
           throw new TchapDeliveryError(error, {
             ...metadata(), outcome: retryable ? 'exhausted' : 'failed',

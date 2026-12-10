@@ -27,8 +27,10 @@ test('checks bot identity, caps request timeouts, and sends chunks sequentially'
   const service = new TchapService({ userId: '@bot:example.org', roomId: '!room:example.org' }, {
     MatrixClientClass: Client, requestTimeoutMs: 1000, maxMessageBytes: 100, logger,
   });
-  await service.client.doRequest('GET', '/', null, null, 5000);
+  const options = { errorHandler: () => undefined };
+  await service.client.doRequest('GET', '/', null, null, 5000, undefined, undefined, undefined, options);
   assert.equal(requests[0][4], 1000);
+  assert.equal(requests[0][8], options);
   const message = 'hello '.repeat(100);
   await service.sendText(message);
   assert.deepEqual(sent, splitMessage(message, 100).map((text) => ({ room: '!room:example.org', text })));
@@ -129,7 +131,7 @@ test('retries an identity connection timeout and sends the report exactly once',
   const { service, calls, logs, delays } = createService({
     getUserId: async () => {
       if (++attempts === 1) {
-        throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT', connect: true });
+        throw Object.assign(new Error('connect timed out'), { code: 'UND_ERR_CONNECT_TIMEOUT' });
       }
       return '@bot:example.org';
     },
@@ -146,8 +148,7 @@ test('retries an identity connection timeout and sends the report exactly once',
   assert.equal(retry.homeserverHostname, 'matrix.example.org');
   assert.equal(retry.attempt, 1);
   assert.equal(retry.elapsedMs, 10);
-  assert.equal(retry.code, 'ETIMEDOUT');
-  assert.equal(retry.connect, true);
+  assert.equal(retry.code, 'UND_ERR_CONNECT_TIMEOUT');
   assert.equal(retry.delayMs, 1125);
   const recovered = logs.find((entry) => entry.outcome === 'recovered');
   assert.equal(recovered.attempt, 2);
@@ -162,7 +163,7 @@ test('retries an identity connection timeout and sends the report exactly once',
 });
 
 test('stops after three identity connection timeouts without sending a message', async () => {
-  const failure = Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT', connect: true });
+  const failure = Object.assign(new Error('connect timed out'), { code: 'UND_ERR_CONNECT_TIMEOUT' });
   const { service, calls, logs, delays } = createService({ getUserId: async () => { throw failure; } });
 
   await assert.rejects(service.sendText('report'), (error) => {
@@ -170,7 +171,7 @@ test('stops after three identity connection timeouts without sending a message',
     assert.equal(error.cause, failure);
     assert.deepEqual(getErrorDiagnostics(error), {
       stage: 'identity-check', homeserverHostname: 'matrix.example.org', attempt: 3,
-      elapsedMs: 3280, outcome: 'exhausted', code: 'ETIMEDOUT', connect: true,
+      elapsedMs: 3280, outcome: 'exhausted', code: 'UND_ERR_CONNECT_TIMEOUT',
     });
     return true;
   });
@@ -184,8 +185,8 @@ test('stops after three identity connection timeouts without sending a message',
 
 for (const failure of [
   Object.assign(new Error('unauthorized'), { errcode: 'M_UNKNOWN_TOKEN', statusCode: 401 }),
-  Object.assign(new Error('socket timed out'), { code: 'ESOCKETTIMEDOUT', connect: false }),
-  Object.assign(new Error('not a connection timeout'), { code: 'ETIMEDOUT', connect: false }),
+  Object.assign(new Error('headers timed out'), { code: 'UND_ERR_HEADERS_TIMEOUT' }),
+  Object.assign(new Error('body timed out'), { code: 'UND_ERR_BODY_TIMEOUT' }),
   Object.assign(new Error('unknown timeout phase'), { code: 'ETIMEDOUT' }),
   Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }),
   new Error('unexpected failure'),
@@ -215,7 +216,7 @@ test('does not retry or send when the authenticated user does not match', async 
 
 for (const html of [undefined, '<strong>report</strong>']) {
   test(`does not retry a failed message send: ${html ? 'HTML' : 'plain text'}`, async () => {
-    const failure = Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT', connect: true });
+    const failure = Object.assign(new Error('connect timed out'), { code: 'UND_ERR_CONNECT_TIMEOUT' });
     const fail = async () => { throw failure; };
     const { service, calls, logs, delays } = createService({ sendText: fail, sendMessage: fail });
     await assert.rejects(service.sendText('report', html), (error) => {
@@ -236,7 +237,7 @@ for (const html of [undefined, '<strong>report</strong>']) {
 test('does not resend delivered chunks or restart identity checking after a later chunk fails', async () => {
   let attempts = 0;
   let sent = 0;
-  const failure = Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT', connect: true });
+  const failure = Object.assign(new Error('connect timed out'), { code: 'UND_ERR_CONNECT_TIMEOUT' });
   const { service, calls, delays } = createService({
     getUserId: async () => {
       if (++attempts === 1) throw failure;
@@ -260,7 +261,7 @@ test('does not resend delivered chunks or restart identity checking after a late
 test('delivery diagnostics omit credentials, message contents, and raw error details', async () => {
   const secret = 'DO_NOT_LOG';
   const failure = Object.assign(new Error(secret), {
-    code: 'ETIMEDOUT', connect: true,
+    code: 'UND_ERR_CONNECT_TIMEOUT',
     request: { headers: { Authorization: `Bearer ${secret}` } },
     proxy: `https://user:${secret}@proxy.example.org`,
     body: { body: secret },

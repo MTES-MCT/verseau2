@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { RoseauGateway } from './roseau.gateway';
+import { RoseauGateway, TlrefCode } from './roseau.gateway';
 import { AgaEntity } from './entities/aga.entity';
 import { SclEntity } from './entities/scl.entity';
 import { SteuEntity } from './entities/steu.entity';
@@ -81,10 +81,6 @@ export class RoseauRepository implements RoseauGateway {
     return this.steuRepository.find();
   }
 
-  async findSteuBySandreCda(sandreCda: string): Promise<SteuEntity | null> {
-    return this.steuRepository.findOne({ where: { steuSandreCda: sandreCda } });
-  }
-
   async findAgenceEauNomBySteuCode(ouvrageDepollutionCode: string): Promise<string | null> {
     if (!ouvrageDepollutionCode.trim()) {
       return null;
@@ -158,8 +154,21 @@ export class RoseauRepository implements RoseauGateway {
     }));
   }
 
-  async findCxnAdmBySteuAndItv(steuCdn: number, itvCdn: number): Promise<CxnadmEntity | null> {
-    return this.cxnadmRepository.findOne({ where: { moSteuCdn: steuCdn, steuItvCdn: itvCdn } });
+  async checkMoSteuLinksBatch(links: { steuCdn: number; itvCdn: number }[]): Promise<Set<string>> {
+    if (links.length === 0) {
+      return new Set();
+    }
+
+    const rows = await this.cxnadmRepository.query<{ steu_cdn: number; itv_cdn: number }[]>(
+      `SELECT links.steu_cdn, links.itv_cdn
+       FROM unnest($1::bigint[], $2::bigint[]) AS links(steu_cdn, itv_cdn)
+       WHERE EXISTS (
+         SELECT 1 FROM roseau.cxnadm a
+         WHERE a.mo_steu_cdn = links.steu_cdn AND a.steu_itv_cdn = links.itv_cdn
+       )`,
+      [links.map(({ steuCdn }) => steuCdn), links.map(({ itvCdn }) => itvCdn)],
+    );
+    return new Set(rows.map(({ steu_cdn, itv_cdn }) => `${steu_cdn}:${itv_cdn}`));
   }
 
   async checkExpSteuLinksBatch(links: { steuCdn: number; itvCdn: number }[]): Promise<Set<string>> {
@@ -209,8 +218,19 @@ export class RoseauRepository implements RoseauGateway {
     return result;
   }
 
-  async findTlrefByRfaAndCda(trlRfa: string, tlrefEltCda: string): Promise<TlrefEntity | null> {
-    return this.tlrefRepository.findOne({ where: { trlRfa: trlRfa, tlrefEltCda: tlrefEltCda } });
+  async findExistingTlrefCodes(codes: TlrefCode[]): Promise<TlrefCode[]> {
+    if (codes.length === 0) {
+      return [];
+    }
+
+    return this.tlrefRepository.query<TlrefCode[]>(
+      `SELECT codes.rfa AS "trlRfa", codes.cda AS "tlrefEltCda"
+       FROM unnest($1::varchar[], $2::varchar[]) AS codes(rfa, cda)
+       WHERE EXISTS (
+         SELECT 1 FROM roseau.tlref t WHERE t.trl_rfa = codes.rfa AND t.tlref_elt_cda = codes.cda
+       )`,
+      [codes.map(({ trlRfa }) => trlRfa), codes.map(({ tlrefEltCda }) => tlrefEltCda)],
+    );
   }
 
   async checkSclAgglomerationLinksBatch(links: { cdScl: string; cdAga: string }[]): Promise<Set<string>> {
@@ -232,17 +252,6 @@ export class RoseauRepository implements RoseauGateway {
       .where('scl.scl_sandre_cda IN (:...cdScls)', { cdScls })
       .getRawMany<{ cd_scl: string; cd_aga: string }>();
     return new Set(rows.map((r) => `${r.cd_scl.trim()}:${r.cd_aga.trim()}`));
-  }
-
-  async findCapaciteNominaleBySteuSandreAndYear(steuSandreCda: string, year: number): Promise<number | null> {
-    const result = await this.cpyRepository
-      .createQueryBuilder('cpy')
-      .select('cpy.cpy_eh_trait_nom_cap_mt', 'capacite_nominale')
-      .innerJoin(SteuEntity, 'steu', 'steu.steu_cdn = cpy.steu_cdn')
-      .where('steu.steu_sandre_cda = :steuSandreCda', { steuSandreCda })
-      .andWhere('cpy.cpy_an = :year', { year })
-      .getRawOne<{ capacite_nominale: number | null }>();
-    return result?.capacite_nominale ?? null;
   }
 
   async findCapaciteNominaleBatch(steuSandreCdas: string[], year: number): Promise<CapaciteNominaleBySandreCda[]> {

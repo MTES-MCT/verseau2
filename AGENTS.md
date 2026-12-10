@@ -21,19 +21,17 @@ pnpm --filter back lint              # Lint backend
 pnpm --filter front lint             # Lint frontend
 ```
 
-## Container Development
+## Run the app in the development container
 
-Run from the repository root (frontend: **5180**, backend: **3010**):
+From the repository root, run:
 
 ```bash
-DATABASE_URL=postgresql://postgres:postgres@host.docker.internal:5432/verseau2 \
-S3_ENDPOINT=http://s3mock.verseau2-local.orb.local \
-OIDC_REDIRECT_URI=http://localhost:5180/callback \
-PORT=3010 \
-CORS_ORIGIN=http://localhost:5180 \
-VITE_API_BASE_URL=http://localhost:3010/api \
-pnpm exec concurrently "pnpm dev:back" "pnpm --filter front dev --port 5180 --strictPort"
+pnpm dev:container
 ```
+
+This starts the frontend (default **http://localhost:5180**), the API (default **http://localhost:3010/api**), and the background worker. It expects local PostgreSQL and S3Mock to be running. See `devops/local/start-dev.sh` for the default service addresses.
+
+The startup script selects the first free frontend port in 5180–5190 and API port in 3010–3020. Set `FRONTEND_PORT` or `PORT` to start the search higher in its range. The script prints the selected URLs; the frontend API URL, allowed frontend origin, and OIDC callback use the selected ports by default. Check `/api/auth/login` on the API port and look for `Worker application ready` in the logs to verify backend startup.
 
 ## Memory System
 
