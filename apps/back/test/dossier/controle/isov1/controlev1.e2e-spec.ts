@@ -27,7 +27,7 @@ import { LanceleauRepository } from '@referentiel/lanceleau/lanceleau.repository
 import { MasaProvider } from '@masa/masa.provider';
 import { ControleV1DataFetcherService } from '@dossier/controle/isov1/controleV1DataFetcher.service';
 
-import { ControleName, ErrorCode } from '@lib/dossier';
+import { ControleName, ErrorCode, EvenementType } from '@lib/dossier';
 import { LoggerService } from '@shared/logger/logger.service';
 import { startPostgresContainer, getPostgresConnectionUri } from '../../../testcontainer.config';
 import {
@@ -52,7 +52,11 @@ import { initTestContainerImports } from '../../../init/initTestContainer';
 import { LoggerServiceMock } from '@shared/logger/logger.mock';
 
 // Import shared fixtures
-import { createTestFctAssainissement } from '../../../fixtures/fctAssainissement.fixture';
+import {
+  createTestAnalyse,
+  createTestFctAssainissement,
+  createTestOuvrage,
+} from '../../../fixtures/fctAssainissement.fixture';
 
 describe('ControleV1Service (e2e)', () => {
   let app: INestApplication<App>;
@@ -114,6 +118,188 @@ describe('ControleV1Service (e2e)', () => {
     await dataSource.query(`DELETE FROM controle`);
     await clearDepots(dataSource);
     await clearReferentielData(dataSource);
+  });
+
+  describe('Préchargement des références des prélèvements et analyses', () => {
+    let queries: string[];
+
+    beforeEach(() => {
+      queries = [];
+      jest.spyOn(dataSource.logger, 'logQuery').mockImplementation((query) => {
+        if (/\bFROM\s+"?(?:roseau"?\."?tlref|lanceleau"?\."?(?:sup|fan|par|urf))"?\s/i.test(query)) {
+          queries.push(query);
+        }
+      });
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('partage la requête Roseau entre les analyses, prélèvements et rejets, et conserve les erreurs dans leur ordre', async () => {
+      await seedTlref(dataSource, 1, 'LREF_43', '1');
+      await seedTlref(dataSource, 2, 'LREF_18', '1');
+      await seedTlref(dataSource, 3, 'LREF_17', '1');
+      await seedTlref(dataSource, 4, 'LREF_21', '1');
+      await seedTlref(dataSource, 5, 'LREF_45', 'M');
+      await seedTlref(dataSource, 6, 'LREF_44', 'A');
+      await seedSup(dataSource, '3');
+      await seedFan(dataSource, '1');
+      await seedPar(dataSource, '1');
+      await seedUrf(dataSource, '1');
+      await seedDepot(dataSource, 'dep_test_analyse_batch');
+
+      const analyse = createTestAnalyse('1', '123', {
+        inSituAnalyse: '1',
+        statutRsAnalyse: '1',
+        qualRsAnalyse: '1',
+        finalite: '1',
+        cdRemAnalyse: '1',
+        cdFractionAnalysee: '1',
+        cdUniteMesure: '1',
+        cdMethode: 'A',
+        accreAna: 'M',
+      });
+      const fctAssainissement = createTestFctAssainissement({
+        ouvrages: [
+          {
+            cdOuvrageDepollution: '0600000001',
+            valeurCaracteristiqueRejets: [
+              { periodeCalcul: '1', destination: { cdOuvrageAval: '', typeOuvrageAval: '1' } },
+              { periodeCalcul: '1', destination: { cdOuvrageAval: '', typeOuvrageAval: '1' } },
+            ],
+            pointMesure: [
+              {
+                numeroPointMesure: '1',
+                prelevement: [
+                  // sup_rfa est bpchar en production : '3 ' correspond au support '3' (CTL006 en succès).
+                  { cdSupport: '3 ', accrePrlvt: 'M', analyse: [analyse] },
+                  {
+                    cdSupport: '3',
+                    accrePrlvt: 'A',
+                    analyse: [{ ...analyse, statutRsAnalyse: '2', cdMethode: 'M', accreAna: 'A' }],
+                  },
+                  { cdSupport: '3 ', analyse: [analyse] },
+                ],
+              },
+            ],
+          },
+        ],
+        systemesCollecte: [
+          {
+            pointMesure: [
+              {
+                numeroPointMesure: '2',
+                prelevement: [{ cdSupport: '', accrePrlvt: 'M', analyse: [] }],
+              },
+            ],
+          },
+        ],
+      });
+
+      const controles = await controleV1Service.execute('dep_test_analyse_batch', fctAssainissement);
+      expect(queries).toHaveLength(5);
+      expect(queries.filter((query) => query.includes('roseau.tlref'))).toHaveLength(1);
+      expect(queries.filter((query) => query.includes('lanceleau.sup'))).toHaveLength(1);
+      expect(controles.filter(({ name }) => name === ControleName.CTL008)).toMatchObject(
+        ['1', '2', '1'].map((code) => ({
+          success: false,
+          error: ErrorCode.E2_008,
+          errorParams: [code],
+          evenementType: EvenementType.ERREUR,
+        })),
+      );
+      for (const [name, error, code] of [
+        [ControleName.CTL011, ErrorCode.E2_011, 'A'],
+        [ControleName.CTL016, ErrorCode.E2_016, 'M'],
+        [ControleName.CTL017, ErrorCode.E2_017, '1'],
+        [ControleName.CTL018, ErrorCode.E2_018, '1'],
+        [ControleName.CTL036, ErrorCode.E2_036, 'M'],
+      ] as const) {
+        const failures = controles.filter((controle) => controle.name === name);
+        expect(failures).toHaveLength(2);
+        for (const failure of failures) {
+          expect(failure).toMatchObject({
+            success: false,
+            error,
+            errorParams: [code],
+            evenementType: EvenementType.ERREUR,
+          });
+        }
+      }
+      for (const name of [
+        ControleName.CTL006,
+        ControleName.CTL007,
+        ControleName.CTL009,
+        ControleName.CTL010,
+        ControleName.CTL012,
+        ControleName.CTL013,
+        ControleName.CTL015,
+        ControleName.CTL021,
+      ]) {
+        expect(controles.find((controle) => controle.name === name)?.success).toBe(true);
+      }
+    });
+
+    it('ne lance aucune requête pour les lots vides', async () => {
+      await seedDepot(dataSource, 'dep_test_analyse_empty');
+      const fctAssainissement = createTestFctAssainissement({
+        ouvrages: [
+          createTestOuvrage('0600000001', {
+            prelevements: [{ cdSupport: '', analyses: [createTestAnalyse('', '123')] }],
+          }),
+        ],
+      });
+
+      await controleV1Service.execute('dep_test_analyse_empty', fctAssainissement);
+      expect(queries).toHaveLength(0);
+    });
+  });
+
+  it('charge les STEU, les intervenants, les SCL et les liens maître d’ouvrage par lot', async () => {
+    await seedSteu(dataSource, 1, 'STEU1');
+    await seedSteu(dataSource, 2, 'STEU2');
+    await seedSteu(dataSource, 3, 'AVAL');
+    await seedItv(dataSource, 101, 'OWNER1');
+    await seedItv(dataSource, 102, 'OWNER2');
+    await seedCxnadm(dataSource, 1, 1, 101);
+    await seedCxnadm(dataSource, 2, 1, 102);
+    await seedScl(dataSource, 1, 'SCL1');
+    await seedDepot(dataSource, 'dep_test_ouvrage_batch');
+
+    const fctAssainissement = createTestFctAssainissement({
+      ouvrages: [
+        {
+          cdOuvrageDepollution: 'STEU1',
+          maitreOuvrage: { cdIntervenant: 'OWNER1' },
+          pointMesure: [],
+          valeurCaracteristiqueRejets: [{ periodeCalcul: '', destination: { cdOuvrageAval: 'AVAL' } }],
+        },
+        { cdOuvrageDepollution: 'STEU2', maitreOuvrage: { cdIntervenant: 'OWNER2' }, pointMesure: [] },
+      ],
+      systemesCollecte: [
+        { cdSystemeCollecte: 'SCL1', pointMesure: [] },
+        { cdSystemeCollecte: 'SCL2', pointMesure: [] },
+        { cdSystemeCollecte: 'SCL2', pointMesure: [] },
+      ],
+    });
+
+    const queryLog = jest.spyOn(dataSource.logger, 'logQuery');
+    try {
+      const controles = await controleV1Service.execute('dep_test_ouvrage_batch', fctAssainissement);
+      const queries = queryLog.mock.calls.map(([query]) => query.replaceAll('"', ''));
+      for (const table of ['roseau.steu', 'lanceleau.itv', 'roseau.scl', 'roseau.cxnadm']) {
+        expect(queries.filter((query) => query.includes(`FROM ${table} `))).toHaveLength(1);
+      }
+      expect(controles.filter(({ name }) => name === ControleName.CTL003)).toMatchObject([
+        { success: false, error: ErrorCode.E2_004, errorParams: ['OWNER2', 'STEU2'] },
+      ]);
+      expect(controles.filter(({ name }) => name === ControleName.CTL014)).toMatchObject([{ success: true }]);
+      expect(controles.filter(({ name }) => name === ControleName.CTL019)).toMatchObject([{ success: true }]);
+      expect(controles.filter(({ name }) => name === ControleName.CTL022)).toMatchObject([
+        { success: false, error: ErrorCode.E2_022, errorParams: ['SCL2'] },
+      ]);
+    } finally {
+      queryLog.mockRestore();
+    }
   });
 
   describe('CTL002 - verifySteuExists', () => {
@@ -444,6 +630,26 @@ describe('ControleV1Service (e2e)', () => {
       expect(ctl006).toBeDefined();
       expect(ctl006?.success).toBe(false);
       expect(ctl006?.error).toBe(ErrorCode.E2_006);
+    });
+
+    it('matches support codes with trailing spaces when sup_rfa is CHAR', async () => {
+      await dataSource.query('ALTER TABLE lanceleau.sup ALTER COLUMN sup_rfa TYPE CHAR(12)');
+      try {
+        await seedSup(dataSource, 'SUP001');
+        await seedDepot(dataSource, 'dep_test_ctl006_char');
+        const fctAssainissement = createTestFctAssainissement({
+          ouvrages: [
+            createTestOuvrage('0600000001', {
+              prelevements: [{ cdSupport: 'SUP001' }, { cdSupport: 'SUP001 ' }],
+            }),
+          ],
+        });
+
+        const controles = await controleV1Service.execute('dep_test_ctl006_char', fctAssainissement);
+        expect(controles.filter(({ name }) => name === ControleName.CTL006)).toMatchObject([{ success: true }]);
+      } finally {
+        await dataSource.query('ALTER TABLE lanceleau.sup ALTER COLUMN sup_rfa TYPE bpchar');
+      }
     });
   });
 
@@ -1889,6 +2095,60 @@ describe('ControleV1Service (e2e)', () => {
       const ctl005 = controles.find((c) => c.name === ControleName.CTL005);
       expect(ctl005).toBeDefined();
       expect(ctl005?.success).toBe(true);
+    });
+
+    it('preserves V1 nomenclature verdicts with padded codes and distinct accreditation values', async () => {
+      const steuCode = '0442165S0005';
+      const depotId = 'dep_char_nomenclatures';
+      await seedSteu(dataSource, 1, steuCode);
+      await seedTlref(dataSource, 1, 'LREF_16', 'A3');
+      await seedTlref(dataSource, 2, 'LREF_43', '1');
+      await seedTlref(dataSource, 3, 'LREF_20', '2');
+      await seedTlref(dataSource, 4, 'LREF_44', 'ANALYSE');
+      await seedTlref(dataSource, 5, 'LREF_44', 'PRELVT');
+      await seedPmo(dataSource, 1, 1, '14', 1);
+      await seedSup(dataSource, '3');
+      await seedDepot(dataSource, depotId);
+
+      const analyse = createTestAnalyse('', '123', { inSituAnalyse: '1', accreAna: 'ANALYSE' });
+      const analyseWithWrongLocation = { ...analyse, inSituAnalyse: '2' };
+      const fctAssainissement = createTestFctAssainissement({
+        ouvrages: [
+          {
+            cdOuvrageDepollution: steuCode,
+            pointMesure: [
+              {
+                numeroPointMesure: '14',
+                locGlobalePointMesure: 'A3',
+                prelevement: [
+                  {
+                    cdSupport: '3',
+                    accrePrlvt: 'PRELVT',
+                    analyse: [analyse, analyseWithWrongLocation, analyseWithWrongLocation],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+
+      const controles = await controleV1Service.execute(depotId, fctAssainissement);
+
+      const wrongLocation = {
+        name: ControleName.CTL007,
+        success: false,
+        error: ErrorCode.E2_007,
+        errorParams: ['2'],
+        evenementType: EvenementType.ERREUR,
+      };
+      expect(controles.filter(({ success }) => !success)).toMatchObject([wrongLocation, wrongLocation]);
+      expect(
+        controles.filter(({ name }) => name === ControleName.CTL016 || name === ControleName.CTL036),
+      ).toMatchObject([
+        { name: ControleName.CTL016, success: true },
+        { name: ControleName.CTL036, success: true },
+      ]);
     });
 
     it('CTL004 should pass when exploitant exists in CHAR(n) column', async () => {
