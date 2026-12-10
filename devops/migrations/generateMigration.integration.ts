@@ -13,6 +13,7 @@ const backendPath = 'apps/back';
 const baselinePath = 'devops/migrations/baseline';
 const migrationsPath = `${backendPath}/src/infra/migrations`;
 const targetMigration = '1700000000000-AddActive.ts';
+const featureMigration = '1700000000001-AddDescription.ts';
 const generator = join(__dirname, 'generateMigration.ts');
 const requireBackend = createRequire(join(realRoot, backendPath, 'package.json'));
 const dataSourcePath = `${backendPath}/src/infra/database/migrationDatasource.ts`;
@@ -39,7 +40,7 @@ export class External {
 
 async function fixture(
   t: TestContext,
-  options: { drift?: boolean; existingRow?: boolean; missingBaseline?: boolean } = {},
+  options: { drift?: boolean; existingRow?: boolean; missingBaseline?: boolean; bootstrap?: boolean } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'verseau2-migration-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -79,7 +80,7 @@ async function fixture(
   await git('commit', '--quiet', '-m', 'Initial schema');
   const sourceRevision = await git('rev-parse', 'HEAD');
 
-  if (!options.missingBaseline) {
+  if (!options.missingBaseline && !options.bootstrap) {
     const drift = options.drift ? ', unexpected integer NOT NULL DEFAULT 1' : '';
     await write(
       `${baselinePath}/schema.sql`,
@@ -87,9 +88,10 @@ async function fixture(
     );
     await write(`${baselinePath}/manifest.json`, JSON.stringify({ sourceRevision, postgresMajor: 16 }));
   }
-  await write(
-    `${migrationsPath}/${targetMigration}`,
-    `
+  if (!options.bootstrap) {
+    await write(
+      `${migrationsPath}/${targetMigration}`,
+      `
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 export class AddActive1700000000000 implements MigrationInterface {
   async up(queryRunner: QueryRunner) {
@@ -101,9 +103,10 @@ export class AddActive1700000000000 implements MigrationInterface {
   }
 }
 `,
-  );
-  await git('add', '.');
-  await git('commit', '--quiet', '-m', 'Add target migration');
+    );
+    await git('add', '.');
+    await git('commit', '--quiet', '-m', 'Add target migration');
+  }
   await git('switch', '--quiet', '--create', 'feature');
 
   async function changeEntity(content: string) {
@@ -154,14 +157,84 @@ test('generates and verifies only the feature diff after replaying target migrat
 
   await repo.git('add', migrationsPath);
   await repo.git('commit', '--quiet', '-m', 'Add the reviewed migration');
-  await assert.rejects(repo.generate(), { stderr: /The feature already changes migration files/ });
+  const { stdout: repeated } = await repo.generate();
+  assert.match(repeated, /No migration needed\./);
+  assert.equal((await repo.migrations()).length, 2);
 });
 
-test('reports a genuine schema no-op without writing a file', async (t) => {
+test('generates only the remaining diff after a committed feature migration', async (t) => {
   const repo = await fixture(t);
-  await repo.git('remote', 'add', 'origin', '.');
+  await repo.write(
+    `${migrationsPath}/${featureMigration}`,
+    `
+import type { MigrationInterface, QueryRunner } from 'typeorm';
+export class AddDescription1700000000001 implements MigrationInterface {
+  async up(queryRunner: QueryRunner) {
+    await queryRunner.query('ALTER TABLE sample ADD COLUMN description text');
+  }
+  async down(queryRunner: QueryRunner) {
+    await queryRunner.query('ALTER TABLE sample DROP COLUMN description');
+  }
+}
+`,
+  );
+  await repo.git('add', migrationsPath);
+  await repo.git('commit', '--quiet', '-m', 'Add feature migration');
+  await repo.changeEntity(
+    description(true).replace(
+      '  description?: string;',
+      "  description?: string;\n\n  @Column('text', { nullable: true })\n  note?: string;",
+    ),
+  );
+
+  await repo.generate();
+  const generated = (await repo.migrations()).filter((file) => ![targetMigration, featureMigration].includes(file));
+  assert.equal(generated.length, 1);
+  const migration = await readFile(join(repo.root, migrationsPath, generated[0]), 'utf8');
+  assert.match(migration, /ADD "note" text/);
+  assert.doesNotMatch(migration, /"description"|"active"/);
+  assert.ok(generated[0] > featureMigration);
+});
+
+test('rejects edits to a merge target migration', async (t) => {
+  const repo = await fixture(t);
+  const path = `${migrationsPath}/${targetMigration}`;
+  const contents = await readFile(join(repo.root, path), 'utf8');
+  await repo.write(path, `${contents}\n// Edited by the feature.\n`);
+  await repo.git('add', path);
+  await repo.git('commit', '--quiet', '-m', 'Edit the target migration');
+  await assert.rejects(repo.generate(), { stderr: /must not modify or remove merge target migration files/ });
+  assert.deepEqual(await repo.migrations(), [targetMigration]);
+});
+
+test('accepts a bootstrap baseline pinned to the exact target without migrations', async (t) => {
+  const repo = await fixture(t, { bootstrap: true });
+  await repo.write(
+    `${baselinePath}/schema.sql`,
+    'CREATE TABLE sample (id integer NOT NULL, active boolean, CONSTRAINT sample_pk PRIMARY KEY (id));\n',
+  );
+  const manifest = `${baselinePath}/manifest.json`;
+  await repo.write(manifest, JSON.stringify({ sourceRevision: '0'.repeat(40), postgresMajor: 16 }));
+  await repo.git('add', baselinePath);
+  await repo.git('commit', '--quiet', '-m', 'Add unpinned baseline');
+  await assert.rejects(repo.generate(null), { stderr: /must describe the exact merge target revision/ });
+
+  await repo.write(
+    manifest,
+    JSON.stringify({ sourceRevision: await repo.git('rev-parse', 'main'), postgresMajor: 16 }),
+  );
+  await repo.git('add', manifest);
+  await repo.git('commit', '--quiet', '-m', 'Pin the baseline to main');
+  await repo.changeEntity(description(true));
   const { stdout } = await repo.generate(null);
-  assert.match(stdout, /with origin\/main/);
+  assert.match(stdout, /Generated .*AddDescription\.ts/);
+  assert.equal((await repo.migrations()).length, 1);
+});
+
+test('defaults to local main without a remote and reports a schema no-op', async (t) => {
+  const repo = await fixture(t);
+  const { stdout } = await repo.generate(null);
+  assert.match(stdout, /with main \(/);
   assert.match(stdout, /No migration needed\./);
   assert.deepEqual(await repo.migrations(), [targetMigration]);
 });

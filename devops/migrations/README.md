@@ -7,18 +7,20 @@ pnpm migration:generate AddDescription
 pnpm migration:generate AddDescription --base origin/release
 ```
 
-The default fetches `origin/main`. An explicit `--base` takes a locally available ref without fetching it. The command needs installed workspace dependencies, Git, `tar`, and a reachable Docker daemon. It never uses the application's `DATABASE_URL`.
+The default is the local `main` branch. Use `--base` for a different locally available ref. The command never fetches Git refs and needs installed workspace dependencies, Git, `tar`, and a reachable Docker daemon. It never uses the application's `DATABASE_URL`.
 
-The command restores the target's baseline and replays its migrations in disposable PostgreSQL. It checks the resulting target schema before generating a TypeORM migration from the committed feature entities. It applies the generated `up` and confirms the feature schema before publishing the formatted file, unstaged, under `apps/back/src/infra/migrations/`. A genuine no-op prints `No migration needed.` without writing a file.
+The command restores the target's baseline and replays its migrations in disposable PostgreSQL. After checking that the restored schema matches the target entities, it applies any committed migrations added by the feature branch. It generates a TypeORM migration for the remaining difference from the committed feature entities, applies the generated `up`, and confirms the feature schema before publishing the formatted file, unstaged, under `apps/back/src/infra/migrations/`. When the committed migrations already cover the schema changes, it prints `No migration needed.`
 
-Review the generated SQL before committing it. A schema-only check cannot establish that changes preserve existing rows or that the rollback is safe. If the branch already changes a migration, or a managed table or view disappears from the entities, the generator stops. Review or prepare an explicit migration separately for those cases.
+Review the generated SQL before committing it. A schema-only check cannot establish that changes preserve existing rows or that the rollback is safe. Feature migrations must have distinct timestamps later than the target's migrations. If the branch modifies or removes a target migration, or a managed table or view disappears from the entities, the generator stops. Review or prepare an explicit migration separately for those cases.
 
 ## One-time baseline setup
 
-Commit these two files under `devops/migrations/` to the merge target before using the generator on a feature:
+Commit these two files under `devops/migrations/` to the merge target:
 
 - `baseline/schema.sql`: a reviewed, plain PostgreSQL schema-only snapshot of the app-owned objects and their dependencies. Capture it from a trusted environment whose app schema is verified to match the source revision. Use the same PostgreSQL major for the dump and disposable database. Do not copy rows, ownership or grants, referential schemas, or unrelated operations objects. Review the objects explicitly; Verseau2 does not own everything in `public`.
 - `baseline/manifest.json`: an object with `sourceRevision` (the full commit SHA of the app schema represented by the snapshot) and `postgresMajor` (the integer PostgreSQL server major verified for deployment).
+
+For the first migration, if the merge target has neither a baseline nor any migration files, the generator also accepts a baseline committed on the feature branch. Its `sourceRevision` must be the exact merge target commit, and the restored snapshot must match that commit's entities.
 
 To start the review, point `BASELINE_DATABASE_URL` at that verified environment:
 

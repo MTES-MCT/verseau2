@@ -71,23 +71,40 @@ async function assertAncestor(
   }
 }
 
-async function readBaseline(root: string, base: string, signal: AbortSignal): Promise<Baseline> {
+async function readBaseline(root: string, base: string, head: string, signal: AbortSignal): Promise<Baseline> {
+  const targetBaseline = await run('git', ['ls-tree', '--name-only', base, '--', baselinePath], root, signal);
+  const baselineRevision = targetBaseline ? base : head;
+  const missingBaseline = `The merge target needs a reviewed baseline in ${baselinePath}/. See devops/migrations/README.md.`;
+  if (targetBaseline) {
+    const changed = await run('git', ['diff', '--name-only', base, head, '--', baselinePath], root, signal);
+    if (changed.trim()) {
+      throw new Error('The feature must not change the baseline on the merge target.');
+    }
+  } else {
+    const targetMigrations = await run(
+      'git',
+      ['ls-tree', '-r', '--name-only', base, '--', migrationsPath],
+      root,
+      signal,
+    );
+    if (targetMigrations.trim()) {
+      throw new Error(missingBaseline);
+    }
+  }
+
   let manifest: unknown;
   let sql: string;
   try {
     const [json, baselineSql] = await Promise.all(
       ['manifest.json', 'schema.sql'].map((file) =>
-        run('git', ['show', `${base}:${baselinePath}/${file}`], root, signal),
+        run('git', ['show', `${baselineRevision}:${baselinePath}/${file}`], root, signal),
       ),
     );
     manifest = JSON.parse(json) as unknown;
     sql = baselineSql;
   } catch (error) {
     signal.throwIfAborted();
-    throw new Error(
-      `The merge target needs a reviewed baseline in ${baselinePath}/. See devops/migrations/README.md.`,
-      { cause: error },
-    );
+    throw new Error(missingBaseline, { cause: error });
   }
 
   if (
@@ -107,13 +124,17 @@ async function readBaseline(root: string, base: string, signal: AbortSignal): Pr
     );
   }
 
-  await assertAncestor(
-    root,
-    manifest.sourceRevision,
-    base,
-    'The baseline source revision must be an ancestor of the merge target.',
-    signal,
-  );
+  if (targetBaseline) {
+    await assertAncestor(
+      root,
+      manifest.sourceRevision,
+      base,
+      'The baseline source revision must be an ancestor of the merge target.',
+      signal,
+    );
+  } else if (manifest.sourceRevision !== base) {
+    throw new Error('A bootstrap baseline on the feature branch must describe the exact merge target revision.');
+  }
   return { postgresMajor: manifest.postgresMajor, sql };
 }
 
@@ -168,12 +189,11 @@ async function runTypeOrm(
 async function inspect(
   backend: string,
   url: string,
-  mode: 'inspect' | 'apply',
   signal: AbortSignal,
   migrationFile?: string,
 ): Promise<SchemaInspection> {
   const resultPath = join(backend, 'schema-inspection.json');
-  await runTypeOrm([join(backend, scratchDataSource), mode, resultPath], backend, url, signal, migrationFile);
+  await runTypeOrm([join(backend, scratchDataSource), resultPath], backend, url, signal, migrationFile);
   return JSON.parse(await readFile(resultPath, 'utf8')) as SchemaInspection;
 }
 
@@ -218,12 +238,19 @@ async function generateOnScratchDatabase(
     }
 
     const url = postgres.getConnectionUri();
-    const targetSchema = await inspect(target, url, 'apply', signal);
+    const targetSchema = await inspect(target, url, signal);
     if (targetSchema.changes.length > 0) {
       throw new Error(`The restored merge target has schema drift:\n${targetSchema.changes.join(';\n')}`);
     }
 
-    const featureSchema = await inspect(feature, url, 'inspect', signal);
+    const featureSchema = await inspect(feature, url, signal);
+    let latestMigrationTimestamp = targetSchema.appliedMigrationTimestamps.at(-1) ?? 0;
+    for (const timestamp of featureSchema.appliedMigrationTimestamps) {
+      if (timestamp <= latestMigrationTimestamp) {
+        throw new Error('Feature migrations must have distinct timestamps later than the merge target migrations.');
+      }
+      latestMigrationTimestamp = timestamp;
+    }
     const removed = targetSchema.tables.filter((table) => !featureSchema.tables.includes(table));
     if (removed.length > 0) {
       throw new Error(
@@ -253,15 +280,15 @@ async function generateOnScratchDatabase(
     if (files.length !== 1 || !new RegExp(`^\\d{13}-${name}\\.ts$`).test(files[0])) {
       throw new Error('TypeORM did not write the expected migration file.');
     }
-    if (Number(files[0].slice(0, 13)) <= targetSchema.latestMigrationTimestamp) {
-      throw new Error('The generated timestamp is not later than the target migrations. Check the system clock.');
+    if (Number(files[0].slice(0, 13)) <= latestMigrationTimestamp) {
+      throw new Error('The generated timestamp is not later than the existing migrations. Check the system clock.');
     }
     const generated = join(output, files[0]);
     const filepath = join(destinationDirectory, files[0]);
     const config = await resolveConfig(filepath);
     await writeFile(generated, await format(await readFile(generated, 'utf8'), { ...config, filepath }));
 
-    const verified = await inspect(feature, url, 'apply', signal, generated);
+    const verified = await inspect(feature, url, signal, generated);
     if (verified.changes.length > 0) {
       throw new Error(`The generated migration leaves schema drift:\n${verified.changes.join(';\n')}`);
     }
@@ -288,12 +315,10 @@ async function main(signal: AbortSignal): Promise<void> {
 
   const root = (await run('git', ['rev-parse', '--show-toplevel'], process.cwd(), signal)).trim();
   await assertCleanInputs(root, signal);
-  if (values.base === undefined) {
-    await run('git', ['fetch', '--no-tags', 'origin', 'refs/heads/main:refs/remotes/origin/main'], root, signal);
-  }
-  const targetRef = values.base ?? 'origin/main';
+  const targetRef = values.base ?? 'main';
+  const baseRef = values.base ?? 'refs/heads/main';
   const [base, head] = await Promise.all(
-    [targetRef, 'HEAD'].map(async (ref) =>
+    [baseRef, 'HEAD'].map(async (ref) =>
       (await run('git', ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], root, signal)).trim(),
     ),
   );
@@ -305,20 +330,18 @@ async function main(signal: AbortSignal): Promise<void> {
     signal,
   );
 
-  const changedMigrations = await run(
+  const rewrittenMigrations = await run(
     'git',
-    ['diff', '--name-status', '--find-renames', base, head, '--', migrationsPath],
+    ['diff', '--name-status', '--find-renames', '--diff-filter=a', base, head, '--', migrationsPath],
     root,
     signal,
   );
-  if (changedMigrations.trim()) {
-    throw new Error(`The feature already changes migration files:\n${changedMigrations.trimEnd()}`);
+  if (rewrittenMigrations.trim()) {
+    throw new Error(
+      `The feature must not modify or remove merge target migration files:\n${rewrittenMigrations.trimEnd()}`,
+    );
   }
-  const changedBaseline = await run('git', ['diff', '--name-only', base, head, '--', baselinePath], root, signal);
-  if (changedBaseline.trim()) {
-    throw new Error('Merge the baseline setup separately before generating a feature migration.');
-  }
-  const baseline = await readBaseline(root, base, signal);
+  const baseline = await readBaseline(root, base, head, signal);
   console.log(`Comparing ${head} with ${targetRef} (${base}), using PostgreSQL ${baseline.postgresMajor}.`);
 
   const directory = await mkdtemp(join(tmpdir(), 'verseau2-migration-'));
@@ -347,7 +370,6 @@ async function main(signal: AbortSignal): Promise<void> {
     await mkdir(destinationDirectory, { recursive: true });
     // Serialize the clean-input check and publication on this working tree.
     const staging = join(destinationDirectory, '.generate');
-    await rm(staging, { recursive: true, force: true });
     await mkdir(staging);
     try {
       await assertCleanInputs(root, signal);

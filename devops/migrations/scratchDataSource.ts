@@ -5,7 +5,7 @@ import type { DataSource } from 'typeorm';
 export interface SchemaInspection {
   tables: string[];
   changes: string[];
-  latestMigrationTimestamp: number;
+  appliedMigrationTimestamps: number[];
 }
 
 // Each invocation runs from an extracted revision's apps/back directory.
@@ -36,7 +36,7 @@ dataSource.setOptions({
 
 export default dataSource;
 
-async function inspectSchema(mode: string, resultPath: string): Promise<void> {
+async function inspectSchema(resultPath: string): Promise<void> {
   await dataSource.initialize();
   try {
     const managedObjects = dataSource.entityMetadatas.filter(
@@ -49,7 +49,7 @@ async function inspectSchema(mode: string, resultPath: string): Promise<void> {
       );
     }
 
-    const applied = mode === 'apply' ? await dataSource.runMigrations({ transaction: 'each' }) : [];
+    const applied = await dataSource.runMigrations({ transaction: 'each' });
     if (migrationFile && applied.length !== 1) {
       throw new Error('The generated migration was not applied exactly once.');
     }
@@ -58,7 +58,7 @@ async function inspectSchema(mode: string, resultPath: string): Promise<void> {
     const result: SchemaInspection = {
       tables: managedObjects.map(({ tablePath }) => tablePath).sort(),
       changes: upQueries.map(({ query }) => query),
-      latestMigrationTimestamp: applied.at(-1)?.timestamp ?? 0,
+      appliedMigrationTimestamps: applied.map(({ timestamp }) => timestamp),
     };
     await writeFile(resultPath, JSON.stringify(result));
   } finally {
@@ -67,8 +67,8 @@ async function inspectSchema(mode: string, resultPath: string): Promise<void> {
 }
 
 if (require.main === module) {
-  const [mode, resultPath] = process.argv.slice(2);
-  void inspectSchema(mode, resultPath).catch((error: unknown) => {
+  const [resultPath] = process.argv.slice(2);
+  void inspectSchema(resultPath).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   });
