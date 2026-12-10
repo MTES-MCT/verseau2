@@ -63,7 +63,7 @@ export class AutosurveillanceExportProcessorService {
       return FAILED;
     }
     try {
-      await this.verseauExportProvider.submit(job.id, agCdn, form, signal);
+      await this.verseauExportProvider.submit(job.verseauExportId, agCdn, form, signal);
     } catch (error) {
       if (error instanceof UnprocessableEntityException) {
         return FAILED;
@@ -79,7 +79,7 @@ export class AutosurveillanceExportProcessorService {
     send: Queue['send'],
     signal: AbortSignal,
   ): Promise<ExportProgress> {
-    const status = await this.verseauExportProvider.getStatus(job.id, signal);
+    const status = await this.verseauExportProvider.getStatus(job.verseauExportId, signal);
     signal.throwIfAborted();
     if (status === 'failed') {
       return FAILED;
@@ -88,7 +88,7 @@ export class AutosurveillanceExportProcessorService {
       return this.schedulePoll(job, send, signal);
     }
 
-    const { stream, filename, type } = await this.verseauExportProvider.download(job.id, signal);
+    const { stream, filename, type } = await this.verseauExportProvider.download(job.verseauExportId, signal);
     try {
       await this.s3.uploadStream(objectKey, stream, type, signal);
     } finally {

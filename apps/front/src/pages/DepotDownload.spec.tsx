@@ -10,7 +10,7 @@ import { DepotDownloadPage } from './DepotDownload';
 
 vi.mock('../helper/fileDownload', () => ({ triggerFileDownload: vi.fn() }));
 
-const exportId = 'c0d0e0f0-1111-4111-8111-111111111111';
+const exportId = '01arz3ndektsv4rrffq69g5fav';
 const exportPath = '/api/depot/exports';
 const filePath = `${exportPath}/${exportId}/file`;
 const fetchMock = vi.fn<typeof fetch>();

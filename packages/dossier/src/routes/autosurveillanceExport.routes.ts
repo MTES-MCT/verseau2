@@ -40,7 +40,7 @@ export const AutosurveillanceExportRequestSchema = z
     },
   );
 
-const exportParams = z.object({ exportId: z.uuid() });
+const exportParams = z.object({ exportId: z.ulid().transform((id) => id.toLowerCase()) });
 
 const exportListItemSchema = exportParams.extend({
   libelle: z.string(),

@@ -6,7 +6,7 @@ import { AutosurveillanceExportsTable } from './AutosurveillanceExportsTable';
 
 vi.mock('../../helper/fileDownload', () => ({ triggerFileDownload: vi.fn() }));
 
-const exportId = 'c0d0e0f0-1111-4111-8111-111111111111';
+const exportId = '01arz3ndektsv4rrffq69g5fav';
 const exportPath = '/api/depot/exports';
 const readyExport = {
   exportId,
@@ -51,12 +51,12 @@ describe('Mes exports', () => {
               readyExport,
               ...Array.from({ length: 9 }, (_, index) => ({
                 ...readyExport,
-                exportId: crypto.randomUUID(),
+                exportId: `${exportId.slice(0, -2)}${index + 10}`,
                 libelle: `Export ${index + 2}`,
                 status: 'failed',
               })),
             ]
-          : [{ ...readyExport, exportId: crypto.randomUUID(), libelle: 'Dernière demande', status: 'failed' }];
+          : [{ ...readyExport, exportId: `${exportId.slice(0, -2)}19`, libelle: 'Dernière demande', status: 'failed' }];
       return Response.json({ data, total: 11, page, pageSize: 10 });
     });
     vi.stubGlobal('fetch', fetchMock);

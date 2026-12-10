@@ -150,10 +150,10 @@ export class VerseauExportClient implements VerseauExportProvider {
     init: RequestInit,
   ): Promise<{ response: Response; timeout: AbortSignal }> {
     const base = getVerseauExportBaseUrl(this.config);
-    const token = this.config.get<string>('VERSEAU_EXPORT_TOKEN')?.trim() ?? '';
+    const apiKey = this.config.get<string>('X_GRAVITEE_API_KEY')?.trim() ?? '';
     const path = operation === 'submit' ? EXPORT_PATH : `${EXPORT_PATH}/${exportId}/${operation}`;
     const headers = new Headers(init.headers);
-    headers.set('Authorization', `Bearer ${token}`);
+    headers.set('X-Gravitee-Api-Key', apiKey);
     const timeout = AbortSignal.timeout(operation === 'file' ? FILE_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
     const signal = init.signal ? AbortSignal.any([timeout, init.signal]) : timeout;
     let response: Response;

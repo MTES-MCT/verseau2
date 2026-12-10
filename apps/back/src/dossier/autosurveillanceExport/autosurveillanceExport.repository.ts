@@ -8,7 +8,6 @@ import type {
   ExportJob,
   ExportJobData,
   ExportListCriteria,
-  ExportOwner,
   ExportProgress,
   ExportRequest,
 } from './autosurveillanceExport.gateway';
@@ -22,22 +21,18 @@ export class AutosurveillanceExportRepository implements AutosurveillanceExportG
     @Inject(QueueGateway) private readonly queue: Queue,
   ) {}
 
-  async reserve({ owner, ...job }: ExportRequest, now: Date): Promise<ExportJob> {
+  async reserve(job: ExportRequest, now: Date): Promise<ExportJob> {
     return this.dataSource.transaction(async (manager) => {
       const repository = manager.getRepository(AutosurveillanceExportEntity);
-      const request = { ...owner, requestId: job.requestId };
+      const request = { userId: job.userId, requestId: job.requestId };
       await repository.delete({ ...request, expiresAt: LessThanOrEqual(now) });
       const queueJobId = randomUUID();
-      await repository
-        .createQueryBuilder()
-        .insert()
-        .values({ ...owner, ...job, queueJobId })
-        .orIgnore()
-        .execute();
+      const candidate = repository.create({ ...job, queueJobId, verseauExportId: randomUUID() });
+      await repository.createQueryBuilder().insert().values(candidate).orIgnore().execute();
       const row = await repository.findOneByOrFail(request);
-      if (row.id === job.id) {
+      if (row.id === candidate.id) {
         const send = this.sendInTransaction(manager);
-        const data = { exportId: job.id };
+        const data = { exportId: row.id };
         await send<ExportJobData>(QueueName.start_export_xml, data, { id: queueJobId });
         await send<ExportJobData>(QueueName.cleanup_export_xml, data, {
           startAfter: new Date(job.expiresAt.getTime() + CLEANUP_GRACE_MS),
@@ -47,13 +42,12 @@ export class AutosurveillanceExportRepository implements AutosurveillanceExportG
     });
   }
 
-  async listOwned({ owner, agCdn, canExportQualified, steuCodes, sclCodes, now, page, pageSize }: ExportListCriteria) {
+  async listOwned({ userId, canExportQualified, steuCodes, sclCodes, now, page, pageSize }: ExportListCriteria) {
     return this.dataSource
       .getRepository(AutosurveillanceExportEntity)
       .createQueryBuilder('job')
       .select(['job.id', 'job.form', 'job.status', 'job.expiresAt'])
-      .where({ ...owner, expiresAt: MoreThan(now) })
-      .andWhere("(job.form->>'agCdn' IS NULL OR job.form->>'agCdn' = :agCdn)", { agCdn: String(agCdn) })
+      .where({ userId, expiresAt: MoreThan(now) })
       .andWhere("(:canExportQualified OR job.form->>'typeFlux' <> 'qualifie')", { canExportQualified })
       .andWhere(
         `NOT EXISTS (
@@ -73,10 +67,10 @@ export class AutosurveillanceExportRepository implements AutosurveillanceExportG
       .getManyAndCount();
   }
 
-  async findOwned(id: string, owner: ExportOwner, now: Date): Promise<ExportJob | null> {
+  async findOwned(id: string, userId: string, now: Date): Promise<ExportJob | null> {
     const row = await this.dataSource
       .getRepository(AutosurveillanceExportEntity)
-      .findOneBy({ id, ...owner, expiresAt: MoreThan(now) });
+      .findOneBy({ id, userId, expiresAt: MoreThan(now) });
     return row && this.toJob(row);
   }
 
@@ -126,7 +120,12 @@ export class AutosurveillanceExportRepository implements AutosurveillanceExportG
     };
   }
 
-  private toJob({ cerbereId, itvCdn, principalId, ...job }: AutosurveillanceExportEntity): ExportJob {
-    return { ...job, owner: { cerbereId, itvCdn, principalId } };
+  private toJob({
+    user: _user,
+    createdAt: _createdAt,
+    updatedAt: _updatedAt,
+    ...job
+  }: AutosurveillanceExportEntity): ExportJob {
+    return job;
   }
 }

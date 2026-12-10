@@ -1,6 +1,5 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type {
   RouteBody,
@@ -15,12 +14,7 @@ import { S3 } from '@s3/s3';
 import type { CustomRequest } from '@shared/constants/customRequest';
 import { UserGateway } from '@user/user.gateway';
 import { ROLE, VERSEAU_AUTHORIZED_ROLES } from '@user/user.model';
-import {
-  AutosurveillanceExportGateway,
-  EXPORT_TTL_MS,
-  type ExportForm,
-  type ExportOwner,
-} from './autosurveillanceExport.gateway';
+import { AutosurveillanceExportGateway, EXPORT_TTL_MS, type ExportForm } from './autosurveillanceExport.gateway';
 import { getVerseauExportBaseUrl, isVerseauExportMock } from './verseauExport.config';
 
 @Injectable()
@@ -37,9 +31,10 @@ export class AutosurveillanceExportService {
     req: CustomRequest,
     { page, pageSize }: RouteQuery<typeof listAutosurveillanceExports>,
   ): Promise<RouteResponse<typeof listAutosurveillanceExports>> {
-    const access = await this.currentAccess(req);
+    const { userId, canExportQualified } = await this.currentAccess(req);
     const [jobs, total] = await this.jobs.listOwned({
-      ...access,
+      userId,
+      canExportQualified,
       steuCodes: req.authorizedSteuCdas ?? [],
       sclCodes: req.authorizedSclCdas ?? [],
       now: new Date(),
@@ -69,28 +64,22 @@ export class AutosurveillanceExportService {
     if (!isVerseauExportMock(this.config)) {
       getVerseauExportBaseUrl(this.config);
     }
-    const { owner, agCdn, canExportQualified } = await this.currentAccess(req);
+    const { userId, agCdn, canExportQualified } = await this.currentAccess(req);
     this.checkFormAccess(req, form, canExportQualified);
 
     const now = new Date();
     const job = await this.jobs.reserve(
       {
-        id: randomUUID(),
-        owner,
+        userId,
         requestId,
         form: { ...form, agCdn },
         expiresAt: new Date(now.getTime() + EXPORT_TTL_MS),
       },
       now,
     );
-    const { agCdn: reservedAgCdn, ...reservedForm } = job.form;
+    const { agCdn: _reservedAgCdn, ...reservedForm } = job.form;
     if (!isDeepStrictEqual(reservedForm, form)) {
       throw new ConflictException('Cette demande d’export a déjà été utilisée avec des critères différents.');
-    }
-    if (reservedAgCdn !== agCdn) {
-      throw new ConflictException(
-        'Le rattachement de cette demande ne peut pas être confirmé. Créez une nouvelle demande.',
-      );
     }
     return { exportId: job.id };
   }
@@ -112,9 +101,9 @@ export class AutosurveillanceExportService {
   }
 
   private async findAccessibleJob(req: CustomRequest, exportId: string) {
-    const { owner, agCdn, canExportQualified } = await this.currentAccess(req);
-    const job = await this.jobs.findOwned(exportId, owner, new Date());
-    if (!job || (job.form.agCdn !== undefined && job.form.agCdn !== agCdn)) {
+    const { userId, canExportQualified } = await this.currentAccess(req);
+    const job = await this.jobs.findOwned(exportId, userId, new Date());
+    if (!job) {
       throw new NotFoundException('Demande d’export introuvable.');
     }
     this.checkFormAccess(req, job.form, canExportQualified);
@@ -122,7 +111,7 @@ export class AutosurveillanceExportService {
   }
 
   private async currentAccess(req: CustomRequest): Promise<{
-    owner: ExportOwner;
+    userId: string;
     agCdn: number;
     canExportQualified: boolean;
   }> {
@@ -154,7 +143,7 @@ export class AutosurveillanceExportService {
     }
 
     return {
-      owner: { cerbereId, itvCdn, principalId: agent.principalIdentifiant },
+      userId: user.id,
       agCdn: agent.agCdn,
       canExportQualified: roles.has(ROLE.EXPERT_BASSIN_VERSEAU) || roles.has(ROLE.EXPERT_NATIONAL_VERSEAU),
     };

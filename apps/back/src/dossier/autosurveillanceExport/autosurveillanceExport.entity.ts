@@ -1,20 +1,21 @@
-import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
+import { BaseEntity } from '@shared/repository/base-entity';
+import { UserEntity } from '@user/user.entity';
+import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 import type { ExportJob, ExportProgress } from './autosurveillanceExport.gateway';
 
 @Entity('autosurveillance_export')
-@Index('uq_autosurveillance_export_request', ['cerbereId', 'itvCdn', 'principalId', 'requestId'], { unique: true })
-export class AutosurveillanceExportEntity {
-  @PrimaryColumn('uuid')
-  id: string;
+@Index('uq_autosurveillance_export_request', ['userId', 'requestId'], { unique: true })
+@Index('uq_autosurveillance_export_verseau_id', ['verseauExportId'], { unique: true })
+export class AutosurveillanceExportEntity extends BaseEntity {
+  @Column('uuid', { name: 'verseau_export_id' })
+  verseauExportId: string;
 
-  @Column('text', { name: 'cerbere_id' })
-  cerbereId: string;
+  @Column('varchar', { name: 'user_id' })
+  userId: string;
 
-  @Column('integer', { name: 'itv_cdn' })
-  itvCdn: number;
-
-  @Column('integer', { name: 'principal_id' })
-  principalId: number;
+  @ManyToOne(() => UserEntity, { nullable: false })
+  @JoinColumn({ name: 'user_id', foreignKeyConstraintName: 'fk_autosurveillance_export_user' })
+  user?: UserEntity;
 
   @Column('uuid', { name: 'request_id' })
   requestId: string;
