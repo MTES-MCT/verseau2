@@ -22,7 +22,6 @@ import { DepotUploadService } from '@dossier/depot/depotUpload.service';
 export class WorkerService implements OnModuleInit {
   private readonly queueConfig: Record<QueueName, QueueOptions> = {
     [QueueName.antivirus_scan]: { batchSize: 1 },
-    [QueueName.antivirus_scan_failed]: { batchSize: 1 },
     [QueueName.process_file]: { batchSize: 1 },
     [QueueName.cleanup_depot_upload]: { batchSize: 1 },
     [QueueName.email]: { batchSize: 1 },
@@ -58,29 +57,6 @@ export class WorkerService implements OnModuleInit {
       const options = { ...(config ?? { batchSize: 1 }), includeMetadata: true };
 
       switch (queueName) {
-        case QueueName.antivirus_scan_failed:
-          await this.queueService.work<FichierDeDepot & { correlationId?: string }>(
-            queueName,
-            options,
-            async ([job]) => {
-              const context = this.createJobContext(queueName, job, { depotId: job.data.depotId });
-              return await this.cls.runWith(
-                { correlationId: job.data.correlationId, jobContext: context },
-                async () => {
-                  const startedAt = this.logJobStarted(context);
-                  try {
-                    const result = await this.antivirusProcessorService.exhausted(job.data);
-                    this.logJobCompleted(context, startedAt);
-                    return result;
-                  } catch (error: unknown) {
-                    this.logJobFailed(context, startedAt, error);
-                    throw error;
-                  }
-                },
-              );
-            },
-          );
-          break;
         case QueueName.antivirus_scan:
           await this.queueService.work<FichierDeDepot & { correlationId?: string }>(
             queueName,

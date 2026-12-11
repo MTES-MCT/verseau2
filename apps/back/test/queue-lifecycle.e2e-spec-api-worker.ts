@@ -38,6 +38,9 @@ describe('Production queue lifecycle', () => {
     try {
       await setupBoss.createQueue(legacyDeadLetter);
       await setupBoss.createQueue(processFileQueue, { deadLetter: legacyDeadLetter });
+      await setupBoss.createQueue(resolveQueueName(QueueName.antivirus_scan, prefix), {
+        deadLetter: legacyDeadLetter,
+      });
     } finally {
       await setupBoss.stop();
     }
@@ -94,7 +97,7 @@ describe('Production queue lifecycle', () => {
         retryBackoff: true,
         retryDelayMax: 120,
         expireInSeconds: Math.ceil(Number(process.env.ANTIVIRUS_TIMEOUT_MS ?? 150_000) / 1000) + 150,
-        deadLetter: resolveQueueName(QueueName.antivirus_scan_failed, prefix),
+        deadLetter: null,
       });
 
       await app.init();

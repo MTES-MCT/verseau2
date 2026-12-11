@@ -178,7 +178,6 @@ describe('Worker Service (e2e)', () => {
       try {
         const scanner = app.get(AntivirusProcessorService);
         await Promise.all([scanner.process(job), scanner.process(job)]);
-        await scanner.exhausted(job);
         expect(scanSpy).not.toHaveBeenCalled();
         expect(streamSpy).not.toHaveBeenCalled();
         expect(queueMock.jobs).toEqual([expect.objectContaining({ name: QueueName.process_file })]);
@@ -227,7 +226,6 @@ describe('Worker Service (e2e)', () => {
       expect((await app.get(DepotService).findById(depot.id)).step).toBe(DepotStep.PENDING);
       await scanner.process(job, { retryCount: 1, retryLimit: 3 });
       await scanner.process(job, { retryCount: 2, retryLimit: 3 });
-      await scanner.exhausted(job);
       expect(queueMock.jobs).toEqual([expect.objectContaining({ name: QueueName.process_file })]);
       expect((await app.get(DepotService).findById(depot.id)).antivirusAnalysis?.status).toBe('clean');
       expect((await app.get(DepotService).findById(depot.id)).status).toBe(DepotStatus.EN_COURS_DE_TRAITEMENT);

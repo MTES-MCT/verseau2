@@ -83,7 +83,7 @@ export class DepotAntivirusRepository implements DepotAntivirusGateway {
         depot.error = DepotError.ANTIVIRUS_INFECTED;
       } else if (status === AntivirusStatus.ERROR) {
         depot.error =
-          attempt === 'exhausted' || (next && 'retryable' in next && next.retryable)
+          next && 'retryable' in next && next.retryable
             ? DepotError.ANTIVIRUS_RETRY_EXHAUSTED
             : DepotError.ANTIVIRUS_TECHNICAL_FAILURE;
       } else {

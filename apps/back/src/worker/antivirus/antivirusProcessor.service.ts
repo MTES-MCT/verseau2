@@ -64,14 +64,6 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
     }
   }
 
-  async exhausted(job: FichierDeDepot): Promise<void> {
-    try {
-      await this.evidence.finishScan(job, scanFailure('SCANNER_JOB_EXHAUSTED'), 'exhausted');
-    } catch {
-      throw new Error('ANTIVIRUS_FINALIZATION_FAILED');
-    }
-  }
-
   private async scanFile(filePath: string, logMetadata: ScanLogMetadata): Promise<AntivirusScanResponse> {
     const deadline = AbortSignal.timeout(
       resolveAntivirusTimeoutMs(this.config.get<string | number>('ANTIVIRUS_TIMEOUT_MS')),

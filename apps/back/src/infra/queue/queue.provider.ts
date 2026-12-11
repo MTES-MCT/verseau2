@@ -40,13 +40,7 @@ export function resolvePgBossConnectionTimeoutMillis(configService: ConfigServic
 }
 
 const queueOptions: Partial<Record<QueueName, QueueOptions>> = {
-  [QueueName.antivirus_scan_failed]: {
-    expireInSeconds: 60,
-    retryLimit: 3,
-    retryDelay: 30,
-    retryBackoff: true,
-    retryDelayMax: 120,
-  },
+  [QueueName.antivirus_scan]: antivirusScanOptions(),
   [QueueName.process_file]: processFileOptions(),
   [QueueName.controle_sandre_upload]: {
     expireInSeconds: 120, // 2 minutes
@@ -62,18 +56,17 @@ const queueOptions: Partial<Record<QueueName, QueueOptions>> = {
  * Create and initialize all required queues
  */
 async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: string): Promise<void> {
-  const antivirusDeadLetter = resolveQueueName(QueueName.antivirus_scan_failed, prefix);
   const initializeQueue = async (queueName: QueueName) => {
     try {
       const resolvedName = resolveQueueName(queueName, prefix);
-      const options =
-        queueName === QueueName.antivirus_scan
-          ? { ...antivirusScanOptions(), deadLetter: antivirusDeadLetter }
-          : queueOptions[queueName];
+      const options = queueOptions[queueName];
       await boss.createQueue(resolvedName, options);
 
       // Omitting deadLetter on update preserves the setting on an existing queue.
-      const updates = queueName === QueueName.process_file ? { ...options, deadLetter: null } : options;
+      const updates =
+        queueName === QueueName.process_file || queueName === QueueName.antivirus_scan
+          ? { ...options, deadLetter: null }
+          : options;
       if (updates) {
         await boss.updateQueue(resolvedName, updates);
       }
@@ -85,13 +78,7 @@ async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: st
     }
   };
 
-  // pg-boss validates the dead-letter destination at queue creation/update time.
-  await initializeQueue(QueueName.antivirus_scan_failed);
-  await Promise.all(
-    Object.values(QueueName)
-      .filter((name) => name !== QueueName.antivirus_scan_failed)
-      .map(initializeQueue),
-  );
+  await Promise.all(Object.values(QueueName).map(initializeQueue));
 }
 
 export const queueProvider = {

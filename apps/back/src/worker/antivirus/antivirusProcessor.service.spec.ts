@@ -144,15 +144,6 @@ describe('AntivirusProcessorService', () => {
     const { service, evidence } = setup();
     evidence.finishScan.mockRejectedValue(new Error('private.xml PRIVATE_TOKEN'));
     await expect(service.process(job, retry)).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
-    await expect(service.exhausted(job)).rejects.toThrow(/^ANTIVIRUS_FINALIZATION_FAILED$/);
-  });
-
-  it('finalizes a dead letter without contacting storage or the scanner', async () => {
-    const { service, scanner, evidence, s3 } = setup();
-    await service.exhausted(job);
-    expect(evidence.finishScan).toHaveBeenCalledWith(job, scanFailure('SCANNER_JOB_EXHAUSTED'), 'exhausted');
-    expect(scanner.scanStream).not.toHaveBeenCalled();
-    expect(s3.downloadStream).not.toHaveBeenCalled();
   });
 
   it('does not accept a clean verdict received after the deadline', async () => {

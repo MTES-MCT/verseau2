@@ -19,7 +19,6 @@ describe('DepotAntivirusRepository', () => {
   const infected: AntivirusScanResponse = { ...clean, verdict: 'infected', detection: 'Win.Test.EICAR_HDB-1' };
   const transient = { verdict: 'error', errorCode: 'CLAMD_UNAVAILABLE', retryable: true } as const;
   const limited = { verdict: 'unscannable', errorCode: 'SCAN_LIMIT_EXCEEDED', retryable: false } as const;
-  const exhausted = { verdict: 'error', errorCode: 'SCANNER_JOB_EXHAUSTED', retryable: false } as const;
   let manager: ReturnType<typeof createMock<EntityManager>>;
   let dataSource: ReturnType<typeof createMock<DataSource>>;
   let repository: DepotAntivirusRepository;
@@ -101,7 +100,7 @@ describe('DepotAntivirusRepository', () => {
 
       await repository.finishScan(job, clean, 'retry');
       await repository.finishScan(job, transient, 'retry');
-      await repository.finishScan(job, exhausted, 'exhausted');
+      await repository.finishScan(job, transient, 'last');
       expect(manager.save).toHaveBeenCalledTimes(1);
       expect(queue.send).toHaveBeenCalledTimes(1);
     },
@@ -143,7 +142,6 @@ describe('DepotAntivirusRepository', () => {
     [infected, 'retry', DepotError.ANTIVIRUS_INFECTED],
     [limited, 'retry', DepotError.ANTIVIRUS_TECHNICAL_FAILURE],
     [transient, 'last', DepotError.ANTIVIRUS_RETRY_EXHAUSTED],
-    [exhausted, 'exhausted', DepotError.ANTIVIRUS_RETRY_EXHAUSTED],
   ] as const)('persists %j and rejects with %s/%s in the same transaction', async (result, attempt, error) => {
     await expect(repository.finishScan(job, result, attempt)).resolves.toBeUndefined();
     expect(analysis).toMatchObject({ status: result.verdict === 'infected' ? 'infected' : 'error' });
@@ -204,7 +202,7 @@ describe('DepotAntivirusRepository', () => {
     manager.findOne.mockResolvedValueOnce(null);
     await repository.finishScan(job, clean, 'last');
     depot.step = DepotStep.CONTROLE_IN_PROGRESS;
-    await repository.finishScan(job, exhausted, 'exhausted');
+    await repository.finishScan(job, transient, 'last');
     expect(manager.save).not.toHaveBeenCalled();
     expect(queue.send).not.toHaveBeenCalled();
   });

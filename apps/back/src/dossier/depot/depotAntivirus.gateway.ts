@@ -4,7 +4,7 @@ import type { FichierDeDepot } from './file/file';
 
 /** The ignored outcome is internal only; it is not a scanner HTTP verdict. */
 export type AntivirusCompletionResult = AntivirusScanResponse | { verdict: 'ignored' };
-export type AntivirusAttempt = 'retry' | 'last' | 'exhausted';
+export type AntivirusAttempt = 'retry' | 'last';
 
 export interface DepotAntivirusGateway {
   /** Atomically apply evidence, reject the dépôt or hand it off. Returns a retry reason after commit, if needed. */

@@ -58,7 +58,6 @@ describe('WorkerService', () => {
 
     const process = jest.fn().mockResolvedValue(undefined);
     const scan = jest.fn().mockResolvedValue(undefined);
-    const exhausted = jest.fn().mockResolvedValue(undefined);
     const send = jest.fn().mockResolvedValue({ response: {}, body: {} });
     const cleanup = jest.fn().mockResolvedValue(undefined);
 
@@ -75,12 +74,12 @@ describe('WorkerService', () => {
       cls,
       logger as unknown as LoggerService,
       { cleanup } as unknown as DepotUploadService,
-      { process: scan, exhausted } as unknown as AntivirusProcessorService,
+      { process: scan } as unknown as AntivirusProcessorService,
     );
 
     await service.onModuleInit();
 
-    return { work, handlers, logger, process, scan, exhausted, send, cleanup, runWith };
+    return { work, handlers, logger, process, scan, send, cleanup, runWith };
   }
 
   it('registers a worker for every queue with batchSize 1', async () => {
@@ -94,12 +93,11 @@ describe('WorkerService', () => {
   });
 
   it.each([
-    [QueueName.antivirus_scan_failed, 'exhausted', []],
     [QueueName.antivirus_scan, 'scan', [{ retryCount: 1, retryLimit: 3 }]],
     [QueueName.process_file, 'process', []],
   ] as const)('routes %s only to %s and returns its result', async (queueName, processor, extraArgs) => {
-    const { handlers, process, scan, exhausted } = await setup();
-    const processors = { process, scan, exhausted };
+    const { handlers, process, scan } = await setup();
+    const processors = { process, scan };
     const result = { processed: true };
     processors[processor].mockResolvedValue(result);
     const data = { depotId: 'dep_1' };
@@ -107,15 +105,14 @@ describe('WorkerService', () => {
 
     await expect(handlers.get(queueName)!([job])).resolves.toBe(result);
     expect(processors[processor]).toHaveBeenCalledWith(data, ...extraArgs);
-    expect(process.mock.calls.length + scan.mock.calls.length + exhausted.mock.calls.length).toBe(1);
+    expect(process.mock.calls.length + scan.mock.calls.length).toBe(1);
   });
 
   it.each(queueNames)('logs a propagated %s failure once and preserves it for retry', async (queueName) => {
-    const { handlers, logger, process, scan, exhausted, send, cleanup, runWith } = await setup();
+    const { handlers, logger, process, scan, send, cleanup, runWith } = await setup();
     const error = new Error('Unexpected processing failure');
     process.mockRejectedValue(error);
     scan.mockRejectedValue(error);
-    exhausted.mockRejectedValue(error);
     send.mockRejectedValue(error);
     cleanup.mockRejectedValue(error);
     const handler = handlers.get(queueName);

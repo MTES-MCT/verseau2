@@ -22,7 +22,6 @@ export interface QueueJob<TData = object> {
 
 export enum QueueName {
   antivirus_scan = 'antivirus_scan',
-  antivirus_scan_failed = 'antivirus_scan_failed',
   process_file = 'process_file',
   cleanup_depot_upload = 'cleanup_depot_upload',
   email = 'email',
