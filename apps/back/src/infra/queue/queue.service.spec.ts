@@ -141,6 +141,7 @@ describe('isFinalAttempt', () => {
     { retryCount: 1, retryLimit: 2, expected: false },
     { retryCount: 2, retryLimit: 2, expected: true },
     { retryCount: 3, retryLimit: 2, expected: true },
+    { retryCount: Number.NaN, retryLimit: 3, expected: true },
   ])('is $expected for retryCount $retryCount and retryLimit $retryLimit', ({ retryCount, retryLimit, expected }) => {
     expect(isFinalAttempt({ retryCount, retryLimit })).toBe(expected);
   });

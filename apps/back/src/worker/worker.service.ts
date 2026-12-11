@@ -6,6 +6,7 @@ import { QueueGateway, QueueName, QueueOptions } from '@queue/queue';
 import { isFinalAttempt } from '@queue/queue.service';
 import type { DiffusionRapportJobData, EmailJobData, Queue, QueueJob } from '@queue/queue';
 import { FileProcessorService } from './fileProcessor/fileProcessor.service';
+import { AntivirusProcessorService } from './antivirus/antivirusProcessor.service';
 import { FichierDeDepot } from '@dossier/depot/file/file';
 import { LoggerService } from '@shared/logger/logger.service';
 import { SftpAgentVerseauProcessorService } from './sftp/sftpAgentVerseauProcessor.service';
@@ -21,6 +22,7 @@ import { DepotUploadService } from '@dossier/depot/depotUpload.service';
 @Injectable()
 export class WorkerService implements OnModuleInit {
   private readonly queueConfig: Record<QueueName, QueueOptions> = {
+    [QueueName.antivirus_scan]: { batchSize: 1 },
     [QueueName.process_file]: { batchSize: 1 },
     [QueueName.cleanup_depot_upload]: { batchSize: 1 },
     [QueueName.email]: { batchSize: 1 },
@@ -45,6 +47,7 @@ export class WorkerService implements OnModuleInit {
     private readonly cls: ClsService<CustomClsStore>,
     private readonly logger: LoggerService,
     private readonly depotUploadService: DepotUploadService,
+    private readonly antivirusProcessorService: AntivirusProcessorService,
   ) {
     this.logger.setContext(WorkerService.name);
   }
@@ -55,8 +58,8 @@ export class WorkerService implements OnModuleInit {
       const options = { ...(config ?? { batchSize: 1 }), includeMetadata: true };
 
       switch (queueName) {
-        case QueueName.cleanup_depot_upload:
-          await this.queueService.work<{ depotId: string; correlationId?: string }>(
+        case QueueName.antivirus_scan:
+          await this.queueService.work<FichierDeDepot & { correlationId?: string }>(
             queueName,
             options,
             async ([job]) => {
@@ -66,8 +69,12 @@ export class WorkerService implements OnModuleInit {
                 async () => {
                   const startedAt = this.logJobStarted(context);
                   try {
-                    await this.depotUploadService.cleanup(job.data.depotId);
+                    const result = await this.antivirusProcessorService.process({
+                      ...job.data,
+                      isFinalAttempt: isFinalAttempt(job),
+                    });
                     this.logJobCompleted(context, startedAt);
+                    return result;
                   } catch (error: unknown) {
                     this.logJobFailed(context, startedAt, error);
                     throw error;
@@ -94,6 +101,28 @@ export class WorkerService implements OnModuleInit {
                   } catch (error: unknown) {
                     this.logJobFailed(context, startedAt, error);
                     throw error; // Re-throw so pg-boss still marks it as failed for retry
+                  }
+                },
+              );
+            },
+          );
+          break;
+        case QueueName.cleanup_depot_upload:
+          await this.queueService.work<{ depotId: string; correlationId?: string }>(
+            queueName,
+            options,
+            async ([job]) => {
+              const context = this.createJobContext(queueName, job, { depotId: job.data.depotId });
+              return await this.cls.runWith(
+                { correlationId: job.data.correlationId, jobContext: context },
+                async () => {
+                  const startedAt = this.logJobStarted(context);
+                  try {
+                    await this.depotUploadService.cleanup(job.data.depotId);
+                    this.logJobCompleted(context, startedAt);
+                  } catch (error: unknown) {
+                    this.logJobFailed(context, startedAt, error);
+                    throw error;
                   }
                 },
               );

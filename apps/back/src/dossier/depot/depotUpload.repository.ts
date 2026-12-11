@@ -4,6 +4,7 @@ import { QueueGateway, type Queue } from '@queue/queue';
 import { DepotEntity } from './depot.entity';
 import { DepotUploadGateway, DepotUploadTransaction } from './depotUpload.gateway';
 import { mapDepotEntityToModel } from './depot.mapper';
+import { AntivirusAnalysisEntity } from './antivirusAnalysis.entity';
 
 @Injectable()
 export class DepotUploadRepository implements DepotUploadGateway {
@@ -19,9 +20,16 @@ export class DepotUploadRepository implements DepotUploadGateway {
         create: async (data) => mapDepotEntityToModel(await repository.save(repository.create(data))),
         findForUpdate: async (id) => {
           const depot = await repository.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+          if (depot) {
+            depot.antivirusAnalysis = await manager.findOne(AntivirusAnalysisEntity, { where: { depotId: id } });
+          }
           return depot ? mapDepotEntityToModel(depot) : null;
         },
-        save: async (depot) => mapDepotEntityToModel(await repository.save(repository.create(depot))),
+        save: async (depot) => {
+          const { antivirusAnalysis, ...data } = depot;
+          const saved = mapDepotEntityToModel(await repository.save(repository.create(data)));
+          return { ...saved, antivirusAnalysis };
+        },
         send: async (name, data, options) => {
           const id = await this.queue.send(name, data, {
             ...options,

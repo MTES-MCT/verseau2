@@ -2,6 +2,8 @@ import { ConfigService } from '@nestjs/config';
 import { PgBoss, type QueueOptions } from 'pg-boss';
 import { PGBOSS, QueueName, resolveQueueName } from './queue';
 import { LoggerService } from '@shared/logger/logger.service';
+import { antivirusScanOptions } from './antivirusScanOptions';
+import { processFileOptions } from './processFileOptions';
 import { getQueueErrorDetails } from './queueErrorDetails';
 
 const PGBOSS_POOL_MAX_ENV = 'PGBOSS_POOL_MAX';
@@ -38,6 +40,8 @@ export function resolvePgBossConnectionTimeoutMillis(configService: ConfigServic
 }
 
 const queueOptions: Partial<Record<QueueName, QueueOptions>> = {
+  [QueueName.antivirus_scan]: antivirusScanOptions(),
+  [QueueName.process_file]: processFileOptions(),
   [QueueName.controle_sandre_upload]: {
     expireInSeconds: 120, // 2 minutes
     retryLimit: 2,
@@ -52,15 +56,19 @@ const queueOptions: Partial<Record<QueueName, QueueOptions>> = {
  * Create and initialize all required queues
  */
 async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: string): Promise<void> {
-  const queueNames = Object.values(QueueName);
-  const createQueuePromises = queueNames.map(async (queueName) => {
+  const initializeQueue = async (queueName: QueueName) => {
     try {
       const resolvedName = resolveQueueName(queueName, prefix);
       const options = queueOptions[queueName];
       await boss.createQueue(resolvedName, options);
 
-      if (options) {
-        await boss.updateQueue(resolvedName, options);
+      // Omitting deadLetter on update preserves the setting on an existing queue.
+      const updates =
+        queueName === QueueName.process_file || queueName === QueueName.antivirus_scan
+          ? { ...options, deadLetter: null }
+          : options;
+      if (updates) {
+        await boss.updateQueue(resolvedName, updates);
       }
 
       logger.log(`Queue "${resolvedName}" initialized`);
@@ -68,9 +76,9 @@ async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: st
       logger.error(`Failed to create queue "${queueName}"`, getQueueErrorDetails(error));
       throw error; // Fail-fast: prevent bootstrap with incomplete queue setup
     }
-  });
+  };
 
-  await Promise.all(createQueuePromises);
+  await Promise.all(Object.values(QueueName).map(initializeQueue));
 }
 
 export const queueProvider = {

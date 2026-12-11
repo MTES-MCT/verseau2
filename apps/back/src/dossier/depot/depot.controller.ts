@@ -8,7 +8,9 @@ import { DepotService } from './depot.service';
 import { UserService } from '@user/user.service';
 import type { RouteBody, RouteParams, RouteQuery, RouteResponse } from '@lib/dossier';
 import {
+  DepotStatus,
   listDepots,
+  getDepotStatus,
   initializeDepotUpload,
   completeDepotUpload,
   checkDroitsDeDepot as checkDroitsRoute,
@@ -18,7 +20,9 @@ import {
 import { ZodValidationPipe } from '@shared/schema/zodValidation.pipe';
 
 import { HasUserAccessToDepotGuard } from '@authentication/hasUserAccessToDepot.guard';
+import { IsAdminGuard } from '@authentication/isAdmin.guard';
 import { MeGuard } from '@authentication/me.guard';
+import { UseOrGuards } from '@shared/guards/useOrGuards';
 import type { Response } from 'express';
 import { mapDepotEntityToDepotDto } from './depot.mapper';
 import { DroitsUserService } from '@user/droitsUser.service';
@@ -84,6 +88,22 @@ export class DepotController {
     }
     const depots = await this.depotService.findByItvCdn(itvCdn);
     return depots.map((depot) => mapDepotEntityToDepotDto(depot));
+  }
+
+  @Get(':id/status')
+  @UseOrGuards(HasUserAccessToDepotGuard, IsAdminGuard)
+  async getStatus(
+    @Param(new ZodValidationPipe(getDepotStatus.params)) { id }: RouteParams<typeof getDepotStatus>,
+  ): Promise<RouteResponse<typeof getDepotStatus>> {
+    const depot = await this.depotService.findById(id);
+    const { status, antivirusTechnicalFailure } = mapDepotEntityToDepotDto(depot);
+    return {
+      status,
+      antivirusTechnicalFailure,
+      antivirusThreatDetected: status === DepotStatus.REJETE && depot.error === DepotError.ANTIVIRUS_INFECTED,
+      ...(status === DepotStatus.REJETE &&
+        depot.error === DepotError.ANTIVIRUS_REJECTED && { antivirusRejected: true }),
+    };
   }
 
   @Get('droits-de-depot')

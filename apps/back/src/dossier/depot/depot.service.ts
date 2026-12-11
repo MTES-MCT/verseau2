@@ -1,8 +1,10 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { CreateDepotModel, DepotModel } from './depot.model';
+import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ControleSandreStatus, ControleStatus, DepotStatus, DepotStep, EtapeMetier } from '@lib/dossier';
+import type { CreateDepotModel, DepotModel } from './depot.model';
 import { DepotGateway } from './depot.gateway';
 import { S3 } from '@infra/s3/s3';
 import { LoggerService } from '@shared/logger/logger.service';
+import { canDownloadAnalyzedXml } from './antivirusAnalysis.model';
 
 @Injectable()
 export class DepotService {
@@ -62,6 +64,21 @@ export class DepotService {
     return updatedDepot;
   }
 
+  async startFileProcessing(id: string, filePath: string): Promise<boolean> {
+    const updatedDepot = await this.depotGateway.updateDepot(
+      id,
+      {
+        status: DepotStatus.EN_COURS_DE_TRAITEMENT,
+        step: DepotStep.CONTROLE_IN_PROGRESS,
+        etapeMetier: EtapeMetier.CONTROLE_REFERENTIEL,
+        controleStatus: ControleStatus.PENDING,
+        controleSandreStatus: ControleSandreStatus.PENDING,
+      },
+      filePath,
+    );
+    return updatedDepot !== null;
+  }
+
   async downloadRapport(depotId: string): Promise<Buffer> {
     const depot = await this.findById(depotId);
 
@@ -79,14 +96,18 @@ export class DepotService {
   async downloadXml(depotId: string): Promise<Buffer> {
     const depot = await this.findById(depotId);
 
+    if (!canDownloadAnalyzedXml(depot.path, depot.antivirusAnalysis)) {
+      throw new ForbiddenException('Fichier XML indisponible : contrôle antivirus non validé.');
+    }
+
     if (!depot.path) {
       throw new NotFoundException(`XML file not found for depot: ${depotId}`);
     }
 
     try {
       return await this.s3.download(depot.path);
-    } catch (error) {
-      this.logger.error(`Failed to download XML for depot ${depotId} from path ${depot.path}`, error);
+    } catch {
+      this.logger.warn('XML download refused or unavailable', { depotId });
       throw new NotFoundException(`XML file not found in storage for depot: ${depotId}`);
     }
   }

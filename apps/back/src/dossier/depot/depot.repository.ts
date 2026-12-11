@@ -3,8 +3,9 @@ import { DataSource, Repository } from 'typeorm';
 import { DepotEntity } from './depot.entity';
 import { DepotModel, UpdateDepotModel } from './depot.model';
 import { DepotGateway } from './depot.gateway';
-import { DepotStep } from '@lib/dossier';
+import { AntivirusStatus, DepotStep, isAntivirusAccepted } from '@lib/dossier';
 import { mapDepotEntityToModel } from './depot.mapper';
+import { AntivirusAnalysisEntity } from './antivirusAnalysis.entity';
 
 @Injectable()
 export class DepotRepository extends Repository<DepotEntity> implements DepotGateway {
@@ -13,14 +14,18 @@ export class DepotRepository extends Repository<DepotEntity> implements DepotGat
   }
 
   async createDepot(depot: Partial<DepotModel>): Promise<DepotModel> {
-    const newDepot = this.create(depot);
+    const { antivirusAnalysis: _analysis, ...data } = depot;
+    const newDepot = this.create(data);
     newDepot.updateStep(DepotStep.PENDING);
     const savedDepot = await this.save(newDepot);
     return mapDepotEntityToModel(savedDepot);
   }
 
   async findDepotById(id: string): Promise<DepotModel | null> {
-    const entity = await this.findOne({ where: { id }, relations: { user: true, masa: true } });
+    const entity = await this.findOne({
+      where: { id },
+      relations: { user: true, masa: true, antivirusAnalysis: true },
+    });
     return entity ? mapDepotEntityToModel(entity) : null;
   }
 
@@ -30,14 +35,14 @@ export class DepotRepository extends Repository<DepotEntity> implements DepotGat
 
   async findAllDepotsByAdmin(): Promise<DepotModel[]> {
     const entities = await this.find({
-      relations: { user: true, masa: true },
+      relations: { user: true, masa: true, antivirusAnalysis: true },
       order: {
         createdAt: 'DESC',
       },
     });
     return entities.map(mapDepotEntityToModel);
   }
-  async updateDepot(id: string, updateData: UpdateDepotModel): Promise<DepotModel | null> {
+  async updateDepot(id: string, updateData: UpdateDepotModel, processingFilePath?: string): Promise<DepotModel | null> {
     return await this.manager.transaction(async (manager) => {
       const entity = await manager.findOne(DepotEntity, {
         where: { id },
@@ -45,10 +50,31 @@ export class DepotRepository extends Repository<DepotEntity> implements DepotGat
       });
 
       if (entity) {
+        // Load separately: PostgreSQL cannot lock the nullable side of an outer join.
+        const analysis = await manager.findOne(AntivirusAnalysisEntity, { where: { depotId: id } });
+        entity.antivirusAnalysis = analysis;
+        if (processingFilePath !== undefined) {
+          // Both scan finalization and the parser's first step lock the parent row.
+          // A quarantine committed while process_file was queued must still block it.
+          if (entity.path !== processingFilePath) {
+            return null;
+          }
+          // Jobs queued before the antivirus rollout can have no analysis, or have been
+          // backfilled as legacy_unverified after they started.
+          if (
+            analysis &&
+            (analysis.filePath !== processingFilePath ||
+              (!isAntivirusAccepted(analysis.status) && analysis.status !== AntivirusStatus.LEGACY_UNVERIFIED))
+          ) {
+            return null;
+          }
+        }
         if (updateData.step !== undefined) {
           entity.updateStep(updateData.step);
         }
-        Object.assign(entity, updateData);
+        // Only DepotAntivirusGateway can modify verdicts; old full-model updates cannot reset them.
+        const { antivirusAnalysis: _analysis, ...data } = updateData as Partial<DepotEntity>;
+        Object.assign(entity, data);
 
         await manager.save(entity);
         return mapDepotEntityToModel(entity);
@@ -60,7 +86,7 @@ export class DepotRepository extends Repository<DepotEntity> implements DepotGat
   async findByUserId(userId: string): Promise<DepotModel[]> {
     const entities = await this.find({
       where: { user: { id: userId } },
-      relations: { masa: true },
+      relations: { masa: true, antivirusAnalysis: true },
       order: {
         createdAt: 'DESC',
       },
@@ -71,7 +97,7 @@ export class DepotRepository extends Repository<DepotEntity> implements DepotGat
   async findByItvCdn(itvCdn: number): Promise<DepotModel[]> {
     const entities = await this.find({
       where: { itvCdn },
-      relations: { masa: true },
+      relations: { masa: true, antivirusAnalysis: true },
       order: {
         createdAt: 'DESC',
       },

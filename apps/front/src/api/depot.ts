@@ -1,5 +1,6 @@
 import {
   listDepots,
+  getDepotStatus,
   listAllDepots,
   downloadAdminRapport as downloadAdminRapportRoute,
   downloadAdminXml as downloadAdminXmlRoute,
@@ -19,6 +20,10 @@ export type DroitsDeDepotResponse = RouteResponse<typeof checkDroitsRoute>;
 
 export async function fetchDepots() {
   return apiCall(listDepots);
+}
+
+export async function fetchDepotStatus(id: string) {
+  return apiCall(getDepotStatus, { params: { id } });
 }
 
 export async function fetchControles(depotId: string) {
