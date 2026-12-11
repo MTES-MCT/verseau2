@@ -36,4 +36,4 @@ Paths are relative to the repository root. Start in the feature that owns the be
 2. Keep the change local. Add a named service, port, or mapper when it owns a distinct use case or boundary; reuse an existing one when it already owns the behavior.
 3. Run focused unit tests with `pnpm --filter back test:unit <feature>.spec.ts`. For dependency or controller placement changes, run `pnpm --filter back test:e2e Architecture.spec.ts` with the backend E2E environment. `apps/back/test/architecture/Architecture.spec.ts` checks selected suffix-based dependencies, controller placement, and guard declarations. Review the boundaries directly as well: some legacy dependencies are allowed and the broad service-dependency rule is skipped.
 
-Related skills: `backend-api-layers` for HTTP endpoints, `masa-provider` for reference lookups, `backend-external-services` for outbound adapters, and `nestjs-testing` for backend tests.
+Related skills: `backend-api-layers` for HTTP endpoints, `job-processor` for queue consumers, `masa-provider` for reference lookups, `backend-external-services` for outbound adapters, and `nestjs-testing` for backend tests.

@@ -22,8 +22,14 @@ import type { DiffusionRapportJobData, Queue } from '@queue/queue';
 import { ControleGateway } from '@dossier/controle/controle.gateway';
 import { DataSource } from 'typeorm';
 
+type ControleMetierJob = {
+  depotId: string;
+  filePath: string;
+  isFinalAttempt?: boolean;
+};
+
 @Injectable()
-export class ControleMetierProcessorService implements AsyncTask<{ depotId: string; filePath: string }> {
+export class ControleMetierProcessorService implements AsyncTask<ControleMetierJob> {
   constructor(
     @Inject(S3) private readonly s3: S3,
     private readonly dataSource: DataSource,
@@ -37,13 +43,11 @@ export class ControleMetierProcessorService implements AsyncTask<{ depotId: stri
     this.logger.setContext(ControleMetierProcessorService.name);
   }
 
-  async process({ depotId, filePath }: { depotId: string; filePath: string }): Promise<void> {
+  async process({ depotId, filePath, isFinalAttempt = true }: ControleMetierJob): Promise<void> {
     await this.depotService.update(depotId, {
       status: DepotStatus.EN_COURS_DE_TRAITEMENT,
       step: DepotStep.CONTROLE_IN_PROGRESS,
     });
-
-    let followUp: () => Promise<void>;
 
     try {
       this.logger.log(`Depot ${depotId} - Downloading file for Business controls (V1 & V2)`, filePath);
@@ -83,13 +87,11 @@ export class ControleMetierProcessorService implements AsyncTask<{ depotId: stri
         });
 
         // Sequential processing: SANDRE control starts only after business controls succeed
-        followUp = async () => {
-          this.logger.log(`Depot ${depotId} - Business controls succeeded, dispatching SANDRE control`);
-          await this.queueService.send(QueueName.controle_sandre_upload, {
-            depotId,
-            filePath,
-          });
-        };
+        this.logger.log(`Depot ${depotId} - Business controls succeeded, dispatching SANDRE control`);
+        await this.queueService.send(QueueName.controle_sandre_upload, {
+          depotId,
+          filePath,
+        });
       } else {
         this.logger.log(`Depot ${depotId} - Business controls failed, rejecting depot`);
 
@@ -100,15 +102,18 @@ export class ControleMetierProcessorService implements AsyncTask<{ depotId: stri
           etapeMetier: EtapeMetier.CONTROLE_REFERENTIEL,
         });
 
-        followUp = async () => {
-          await this.queueService.send<DiffusionRapportJobData>(QueueName.diffusion_rapport, {
-            depotId,
-            destinataires: [RapportDestinataire.DEPOSANT],
-          });
-        };
+        await this.queueService.send<DiffusionRapportJobData>(QueueName.diffusion_rapport, {
+          depotId,
+          destinataires: [RapportDestinataire.DEPOSANT],
+        });
       }
     } catch (error) {
       this.logger.error(`Depot ${depotId} - Controles Métier failed`, error);
+
+      if (!isFinalAttempt) {
+        this.logger.log(`Depot ${depotId} - Controles Métier failed on a non-final attempt, pg-boss will retry`);
+        throw error; // Re-throw so pg-boss retries; no technical-error controle or terminal rejection is persisted
+      }
 
       try {
         await this.createTechnicalErrorControle(depotId);
@@ -123,11 +128,7 @@ export class ControleMetierProcessorService implements AsyncTask<{ depotId: stri
         controleStatus: ControleStatus.FAILED,
         error: DepotError.CONTROLE_METIER_TECHNICAL_FAILURE,
       });
-
-      return;
     }
-
-    await followUp();
   }
 
   private async createTechnicalErrorControle(depotId: string): Promise<void> {
