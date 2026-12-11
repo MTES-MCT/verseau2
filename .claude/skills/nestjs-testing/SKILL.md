@@ -139,6 +139,16 @@ await seedResa(dataSource, 1, 1, 2023, '1313', 100);
 
 Extend an existing helper when a reusable fixture needs more columns. For test-specific data that the helpers don't model, use parameterized SQL and clean up those rows between tests. See `test/mesures/mesures.e2e-spec.ts` for fixtures in `verseau.mv_steu_scl_itv`.
 
+## Database Schema in E2E Tests
+
+Use `synchronize: true` unless the test needs real DDL or data shaped by an older schema (unique indexes, foreign keys, legacy rows). Then run the actual migrations, loaded by glob as in production (`src/infra/database/database.module.ts`) — never by named class import, which breaks when migrations are regenerated:
+
+```typescript
+migrations: [path.join(__dirname, '../../src/infra/migrations/*{.js,.ts}')],
+```
+
+Example: `test/dossier/autosurveillanceExport.e2e-spec-api-worker.ts`.
+
 ## Standard E2E (HTTP and Database)
 
 `apps/back/test/jest-e2e.json` uses PostgreSQL Testcontainers and maps pg-boss to a mock. Use [the Mesures spec](../../../apps/back/test/mesures/mesures.e2e-spec.ts) as a working reference:

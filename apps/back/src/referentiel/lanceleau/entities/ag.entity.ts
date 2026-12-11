@@ -2,7 +2,10 @@ import { Column, Entity, PrimaryColumn } from 'typeorm';
 
 @Entity('ag', { schema: 'lanceleau', synchronize: false })
 export class AgEntity {
-  @PrimaryColumn({ name: 'pr_cdn' })
+  @PrimaryColumn({ name: 'ag_cdn', type: 'integer' })
+  agCdn: number;
+
+  @Column({ name: 'pr_cdn', type: 'integer', nullable: true })
   prCdn: number;
 
   @Column({ name: 'itv_cdn' })

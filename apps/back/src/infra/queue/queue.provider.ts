@@ -1,5 +1,5 @@
 import { ConfigService } from '@nestjs/config';
-import { PgBoss, type QueueOptions } from 'pg-boss';
+import { PgBoss, type Queue as PgBossQueue, type QueueOptions } from 'pg-boss';
 import { PGBOSS, QueueName, resolveQueueName } from './queue';
 import { LoggerService } from '@shared/logger/logger.service';
 import { getQueueErrorDetails } from './queueErrorDetails';
@@ -46,17 +46,34 @@ const queueOptions: Partial<Record<QueueName, QueueOptions>> = {
     expireInSeconds: 60, // 1 minute
     retryLimit: 2,
   },
+  [QueueName.cleanup_export_xml]: { retryLimit: 10, retryDelay: 60, retryBackoff: true, retryDelayMax: 3600 },
+  [QueueName.finalize_export_xml_failure]: {
+    retryLimit: 10,
+    retryDelay: 60,
+    retryBackoff: true,
+    retryDelayMax: 3600,
+  },
 };
 
 /**
  * Create and initialize all required queues
  */
 async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: string): Promise<void> {
-  const queueNames = Object.values(QueueName);
-  const createQueuePromises = queueNames.map(async (queueName) => {
+  const failureQueue = QueueName.finalize_export_xml_failure;
+  const exportProcessingOptions = {
+    deadLetter: resolveQueueName(failureQueue, prefix),
+    expireInSeconds: 180,
+    retryLimit: 3,
+    retryDelay: 15,
+    retryBackoff: true,
+  } satisfies Omit<PgBossQueue, 'name'>;
+  const createQueue = async (queueName: QueueName) => {
     try {
       const resolvedName = resolveQueueName(queueName, prefix);
-      const options = queueOptions[queueName];
+      const options =
+        queueName === QueueName.start_export_xml || queueName === QueueName.poll_export_xml
+          ? exportProcessingOptions
+          : queueOptions[queueName];
       await boss.createQueue(resolvedName, options);
 
       if (options) {
@@ -68,9 +85,14 @@ async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: st
       logger.error(`Failed to create queue "${queueName}"`, getQueueErrorDetails(error));
       throw error; // Fail-fast: prevent bootstrap with incomplete queue setup
     }
-  });
+  };
 
-  await Promise.all(createQueuePromises);
+  await createQueue(failureQueue);
+  await Promise.all(
+    Object.values(QueueName)
+      .filter((name) => name !== failureQueue)
+      .map(createQueue),
+  );
 }
 
 export const queueProvider = {

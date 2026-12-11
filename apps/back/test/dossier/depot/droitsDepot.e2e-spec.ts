@@ -45,6 +45,7 @@ const TEST_USER = {
   email: 'test@example.com',
   itvCdn: 100,
   prCdn: 1000,
+  agCdn: 701,
   itvRfa: '12345678901234',
 };
 
@@ -142,6 +143,7 @@ describe('DroitsDepotService (e2e)', () => {
         await expect(droitsUserService.resolveItvCdn(TEST_USER.sub)).resolves.toBe(TEST_USER.itvCdn);
         await expect(lanceleauRepository.findSiretByEmail(`  ${TEST_USER.email}  `)).resolves.toBe(TEST_USER.itvRfa);
         await expect(lanceleauRepository.findAgentByOrionLogin(`  ${TEST_USER.email}  `)).resolves.toMatchObject({
+          agCdn: TEST_USER.agCdn,
           mail: 'contact-ag@example.com',
           nom: 'Agent',
           prenom: 'Verseau',

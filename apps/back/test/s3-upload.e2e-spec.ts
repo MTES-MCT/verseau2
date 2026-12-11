@@ -1,6 +1,8 @@
 import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
 import { ConfigService } from '@nestjs/config';
 import { S3Client } from '@aws-sdk/client-s3';
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { S3Service } from '@infra/s3/s3.service';
 import { customizeMockS3Client } from '@infra/s3/s3.provider.mock';
 
@@ -61,5 +63,34 @@ describe('Direct S3 upload protocol', () => {
     await s3.delete(key);
     expect(await s3.head(key)).toBeNull();
     expect(await s3.head('dep_test.xml')).not.toBeNull();
+  });
+
+  it('streams an unknown-length export across multiple S3 parts', async () => {
+    const key = 'autosurveillance-exports/test';
+    const signal = AbortSignal.timeout(10_000);
+    const first = Buffer.alloc(5 * 1024 * 1024, 'x');
+    const last = Buffer.from('</Autosurveillance>');
+    await s3.uploadStream(key, Readable.from([first, last]), 'application/xml', signal);
+
+    expect(await s3.head(key)).toMatchObject({ size: first.length + last.length, contentType: 'application/xml' });
+    const hash = createHash('sha256');
+    const stored = await s3.downloadStream(key, signal);
+    for await (const chunk of stored as AsyncIterable<Buffer>) {
+      hash.update(chunk);
+    }
+    expect(hash.digest('hex')).toBe(createHash('sha256').update(first).update(last).digest('hex'));
+  });
+
+  it('does not expose a multipart object if the source stream fails', async () => {
+    const key = 'autosurveillance-exports/interrupted';
+    const signal = AbortSignal.timeout(10_000);
+    function* interrupted() {
+      yield Buffer.alloc(5 * 1024 * 1024 + 1);
+      throw new Error('Interrupted upstream response');
+    }
+    await expect(s3.uploadStream(key, Readable.from(interrupted()), 'application/xml', signal)).rejects.toThrow(
+      'Interrupted upstream response',
+    );
+    expect(await s3.head(key)).toBeNull();
   });
 });

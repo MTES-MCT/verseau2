@@ -297,6 +297,9 @@ describe('Dossier E2E - Real Queue Processing', () => {
           if (key === 'MASA_API_KEY') {
             return 'private-token';
           }
+          if (key === 'VERSEAU_API_MOCK') {
+            return 'true';
+          }
           return process.env[key] ?? null;
         },
         getOrThrow: (key: string) => {

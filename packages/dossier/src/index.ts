@@ -15,6 +15,7 @@ export * from './mesure/mesurePropertyToHeader.mapper';
 export * from './routes/route.types';
 export * from './routes/depot.routes';
 export * from './routes/depotAdmin.routes';
+export * from './routes/autosurveillanceExport.routes';
 export * from './routes/referentiel.routes';
 export * from './routes/controle.routes';
 export * from './routes/conformite.routes';

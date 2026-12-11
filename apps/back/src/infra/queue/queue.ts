@@ -16,6 +16,8 @@ export interface QueueJob<TData = object> {
   data: TData;
   retryLimit?: number;
   retryCount?: number;
+  signal?: AbortSignal;
+  sourceId?: string | null;
 }
 
 export enum QueueName {
@@ -28,6 +30,10 @@ export enum QueueName {
   controle_sandre_poll = 'controle_sandre_poll',
   process_after_masa_webhook = 'process_after_masa_webhook',
   diffusion_rapport = 'diffusion_rapport',
+  start_export_xml = 'start_export_xml',
+  poll_export_xml = 'poll_export_xml',
+  finalize_export_xml_failure = 'finalize_export_xml_failure',
+  cleanup_export_xml = 'cleanup_export_xml',
 }
 
 export interface QueueOptions {
