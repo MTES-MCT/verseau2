@@ -16,9 +16,12 @@ flowchart TD
         Rejected --> Done
         Exhausted --> Done
 
-        Start -.->|Lookup fails| Fail["Throw ANTIVIRUS_RETRY"]
-        Prepare -.->|Unexpected exception| Fail
-        Finish -.->|Validation, write, or enqueue fails| Fail
+        Start -.->|Lookup fails| FinalFailure{"Final attempt?"}
+        Prepare -.->|Unexpected exception| FinalFailure
+        Finish -.->|Validation, write, or enqueue fails| FinalFailure
+        FinalFailure -->|No| Fail["Throw ANTIVIRUS_RETRY"]
+        FinalFailure -->|Yes| Reject["In a new transaction, recheck eligibility and evidence;<br/>reject with ANTIVIRUS_RETRY_EXHAUSTED if still pending"]
+        Reject -->|Even if persistence fails| Fail
     end
 
     Raise --> Retry{"pg-boss: retries left?"}

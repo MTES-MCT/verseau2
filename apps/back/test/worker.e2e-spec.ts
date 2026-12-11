@@ -13,6 +13,7 @@ import { cleanScan } from './fixtures/antivirus';
 import { DepotService } from '@dossier/depot/depot.service';
 import { DepotRepository } from '@dossier/depot/depot.repository';
 import { DepotGateway } from '@dossier/depot/depot.gateway';
+import { DepotError } from '@dossier/depot/depotError';
 import { ControleName, ControleType, DepotStep, DepotStatus, ErrorCode, EvenementType } from '@lib/dossier';
 import { FileProcessorService } from '@worker/fileProcessor/fileProcessor.service';
 import { AntivirusProcessorService } from '@worker/antivirus/antivirusProcessor.service';
@@ -229,6 +230,74 @@ describe('Worker Service (e2e)', () => {
       expect(queueMock.jobs).toEqual([expect.objectContaining({ name: QueueName.process_file })]);
       expect((await app.get(DepotService).findById(depot.id)).antivirusAnalysis?.status).toBe('clean');
       expect((await app.get(DepotService).findById(depot.id)).status).toBe(DepotStatus.EN_COURS_DE_TRAITEMENT);
+    });
+
+    it('rolls back the clean verdict and rejects the dépôt when the final handoff fails', async () => {
+      const depot = await dataSource.getRepository(DepotEntity).save({
+        id: 'dep_final_scan',
+        path: 'depots/dep_final_scan/file.xml',
+        nomOriginalFichier: 'file.xml',
+        type: 'application/xml',
+        tailleFichier: 7,
+        status: DepotStatus.EN_COURS_DE_TRAITEMENT,
+        step: DepotStep.PENDING,
+      });
+      s3Mock.seed(depot.path, '<root/>');
+      queueMock.reset();
+      queueMock.setFailure(true);
+      try {
+        await expect(
+          app.get(AntivirusProcessorService).process({
+            depotId: depot.id,
+            filePath: depot.path,
+            utilisateur: { id: 'user_001', nom: 'Test', prenom: 'User' },
+            isFinalAttempt: true,
+          }),
+        ).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
+      } finally {
+        queueMock.setFailure(false);
+      }
+      expect(queueMock.jobs).toHaveLength(0);
+      expect(await app.get(DepotService).findById(depot.id)).toMatchObject({
+        status: DepotStatus.REJETE,
+        step: DepotStep.CONTROLE_FAILED,
+        error: DepotError.ANTIVIRUS_RETRY_EXHAUSTED,
+        antivirusAnalysis: { status: 'error', errorCode: 'ANTIVIRUS_RETRY', sha256: null },
+      });
+    });
+
+    it('preserves a handoff committed before another attempt records exhaustion', async () => {
+      const depot = await dataSource.getRepository(DepotEntity).save({
+        id: 'dep_late_scan_failure',
+        path: 'depots/dep_late_scan_failure/file.xml',
+        nomOriginalFichier: 'file.xml',
+        type: 'application/xml',
+        tailleFichier: 7,
+        status: DepotStatus.EN_COURS_DE_TRAITEMENT,
+        step: DepotStep.PENDING,
+      });
+      s3Mock.seed(depot.path, '<root/>');
+      queueMock.reset();
+      const job = {
+        depotId: depot.id,
+        filePath: depot.path,
+        utilisateur: { id: 'user_001', nom: 'Test', prenom: 'User' },
+      };
+      const processor = app.get(AntivirusProcessorService);
+      const download = jest.spyOn(s3Mock, 'downloadStream').mockImplementationOnce(async () => {
+        await processor.process(job);
+        throw new Error('Storage unavailable');
+      });
+      try {
+        await expect(processor.process(job)).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
+      } finally {
+        download.mockRestore();
+      }
+      expect(queueMock.jobs).toEqual([expect.objectContaining({ name: QueueName.process_file })]);
+      expect(await app.get(DepotService).findById(depot.id)).toMatchObject({
+        status: DepotStatus.EN_COURS_DE_TRAITEMENT,
+        antivirusAnalysis: { status: 'clean' },
+      });
     });
 
     it('commits only one process_file job for concurrent antivirus attempts under real depot row locks', async () => {

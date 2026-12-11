@@ -5,6 +5,7 @@ import { AntivirusStatus, isAntivirusAccepted, type AntivirusScanResponse } from
 import {
   DepotAntivirusGateway,
   isAwaitingAntivirus,
+  type AntivirusAttempt,
   type AntivirusCompletionResult,
 } from '@dossier/depot/depotAntivirus.gateway';
 import { DepotGateway } from '@dossier/depot/depot.gateway';
@@ -57,19 +58,29 @@ export class AntivirusProcessorService implements AsyncTask<AntivirusScanJob> {
           });
         }
       }
-      retryReason = await this.evidence.finishScan(job, result, isFinalAttempt ? 'last' : 'retry', async (db) => {
-        const id = await this.queue.send(QueueName.process_file, job, { db });
-        if (!id) {
-          throw new Error('Failed to enqueue process_file');
-        }
-      });
+      retryReason = await this.finishScan(job, result, isFinalAttempt ? 'last' : 'retry');
     } catch {
-      // The queue retries operational failures; never log raw SDK/client exceptions.
+      if (isFinalAttempt) {
+        try {
+          await this.finishScan(job, scanFailure('ANTIVIRUS_RETRY', true), 'last');
+        } catch {
+          // Persistence may still be unavailable. Keep its raw exception out of the queue.
+        }
+      }
       throw new Error('ANTIVIRUS_RETRY');
     }
     if (retryReason) {
       throw new Error(retryReason);
     }
+  }
+
+  private finishScan(job: FichierDeDepot, result: AntivirusCompletionResult | undefined, attempt: AntivirusAttempt) {
+    return this.evidence.finishScan(job, result, attempt, async (db) => {
+      const id = await this.queue.send(QueueName.process_file, job, { db });
+      if (!id) {
+        throw new Error('Failed to enqueue process_file');
+      }
+    });
   }
 
   private async scanFile(filePath: string, logMetadata: ScanLogMetadata): Promise<AntivirusScanResponse> {

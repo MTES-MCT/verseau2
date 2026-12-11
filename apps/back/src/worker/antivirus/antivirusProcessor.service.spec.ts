@@ -156,10 +156,27 @@ describe('AntivirusProcessorService', () => {
     expect(evidence.finishScan).toHaveBeenCalledWith(job, failure, 'last', acceptedCallback);
   });
 
-  it('does not include storage or DB exception text in queue failures', async () => {
-    const { service, evidence } = setup();
-    evidence.finishScan.mockRejectedValue(new Error('private.xml PRIVATE_TOKEN'));
-    await expect(service.process(nonFinalJob)).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
+  it.each([false, true])(
+    'sanitizes DB failures, including final-attempt cleanup (final: %s)',
+    async (isFinalAttempt) => {
+      const { service, evidence } = setup();
+      evidence.finishScan.mockRejectedValue(new Error('private.xml PRIVATE_TOKEN'));
+      await expect(service.process({ ...job, isFinalAttempt })).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
+      expect(evidence.finishScan).toHaveBeenCalledTimes(isFinalAttempt ? 2 : 1);
+    },
+  );
+
+  it('records exhaustion after a final S3 failure and still fails the queue job', async () => {
+    const { service, s3, evidence, queue } = setup();
+    s3.downloadStream.mockRejectedValueOnce(new Error('private storage exception'));
+    await expect(service.process(job)).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
+    expect(evidence.finishScan).toHaveBeenCalledWith(
+      job,
+      scanFailure('ANTIVIRUS_RETRY', true),
+      'last',
+      acceptedCallback,
+    );
+    expect(queue.send).not.toHaveBeenCalled();
   });
 
   it('retries when the transactional handoff returns no job ID or throws', async () => {
