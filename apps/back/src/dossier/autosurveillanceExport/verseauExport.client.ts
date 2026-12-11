@@ -1,24 +1,21 @@
-import {
-  BadGatewayException,
-  ConflictException,
-  GatewayTimeoutException,
-  NotFoundException,
-  ServiceUnavailableException,
-} from '@nestjs/common';
+import { BadGatewayException, GatewayTimeoutException } from '@nestjs/common';
 import { LoggerService } from '@shared/logger/logger.service';
 import type { ExportForm, ExportStatus } from './autosurveillanceExport.gateway';
 import type { VerseauExportConnection } from './verseauExport.config';
 import { readVerseauExportFile } from './verseauExport.file';
 import { parseVerseauExportStatus, toVerseauExportPayload } from './verseauExport.protocol';
 import type { ExportFile, ExportSubmissionOutcome, VerseauExportProvider } from './verseauExport.provider';
-import { discardResponse, readRejectionDetails, readResponseText } from './verseauExport.response';
+import { discardResponse, readRejectionDetails, type RejectionError } from './verseauExport.response';
 
 const EXPORT_PATH = 'api/v1/export-xml';
 const REQUEST_TIMEOUT_MS = 10_000;
 const FILE_TIMEOUT_MS = 60_000;
 const TIMEOUT_MESSAGE = 'Le service Verseau ne répond pas dans le délai imparti.';
+const SUBMIT_REJECTED_MESSAGE = 'Le service Verseau a refusé la demande de génération de l’export XML';
+const REJECTED_MESSAGE = 'Export XML refusé par le service Verseau';
 
 type Operation = 'submit' | 'status' | 'file';
+type RejectionContext = { operation: Operation; status: number; exportId: string; errors: RejectionError[] };
 
 export class VerseauExportClient implements VerseauExportProvider {
   constructor(
@@ -42,12 +39,7 @@ export class VerseauExportClient implements VerseauExportProvider {
     });
 
     if (response.status === 400 || response.status === 422) {
-      await this.logRejection(
-        'submit',
-        exportId,
-        response,
-        'Le service Verseau a refusé la demande de génération de l’export XML',
-      );
+      this.logger.warn(SUBMIT_REJECTED_MESSAGE, await this.readRejection('submit', exportId, response));
       return 'rejected';
     }
 
@@ -68,7 +60,7 @@ export class VerseauExportClient implements VerseauExportProvider {
 
     let payload: unknown;
     try {
-      payload = JSON.parse(await readResponseText(response));
+      payload = JSON.parse(await response.text());
     } catch {
       if (timeout.aborted) {
         throw new GatewayTimeoutException(TIMEOUT_MESSAGE);
@@ -124,32 +116,17 @@ export class VerseauExportClient implements VerseauExportProvider {
       return;
     }
 
-    await this.logRejection(operation, exportId, response);
-    if ([401, 403, 429, 503].includes(response.status)) {
-      throw new ServiceUnavailableException('Le service Verseau est temporairement indisponible.');
-    }
-    if (operation === 'file' && [404, 409].includes(response.status)) {
-      throw new ConflictException('Le fichier d’export n’est pas disponible.');
-    }
-    if (response.status === 404) {
-      throw new NotFoundException('Export introuvable dans le service Verseau.');
-    }
-    throw new BadGatewayException('Réponse inattendue du service Verseau.');
+    const details = await this.readRejection(operation, exportId, response);
+    this.logger.warn(REJECTED_MESSAGE, details);
+    throw new BadGatewayException(JSON.stringify(details));
   }
 
-  private async logRejection(
-    operation: Operation,
-    exportId: string,
-    response: Response,
-    message = 'Le service Verseau a refusé une opération d’export',
-  ): Promise<void> {
-    const { reason, upstream } = await readRejectionDetails(response, this.connection.apiKey);
-    this.logger.warn(message, {
+  private async readRejection(operation: Operation, exportId: string, response: Response): Promise<RejectionContext> {
+    return {
       operation,
       status: response.status,
       exportId,
-      reason: reason ?? (upstream ? undefined : 'Aucun motif exploitable n’a été renvoyé par Verseau.'),
-      upstream,
-    });
+      errors: await readRejectionDetails(response, this.connection.apiKey),
+    };
   }
 }

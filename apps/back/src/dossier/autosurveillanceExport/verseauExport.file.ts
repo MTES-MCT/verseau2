@@ -2,7 +2,7 @@ import { BadGatewayException } from '@nestjs/common';
 import { Readable } from 'node:stream';
 import { sanitizeFilename } from '@shared/schema/filename.service';
 import type { ExportFile } from './verseauExport.provider';
-import { discardResponse, getResponseMediaType, readResponseBody } from './verseauExport.response';
+import { discardResponse, getResponseMediaType } from './verseauExport.response';
 
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
 const fileTypes = new Map([
@@ -28,7 +28,30 @@ export async function readVerseauExportFile(response: Response, exportId: string
   }
 
   const filename = getExportFilename(response.headers.get('content-disposition'), type, exportId);
-  return { stream: Readable.from(readResponseBody(response, MAX_FILE_BYTES), { objectMode: false }), filename, type };
+  return { stream: Readable.from(readFileBody(response, MAX_FILE_BYTES), { objectMode: false }), filename, type };
+}
+
+async function* readFileBody(response: Response, maxBytes: number): AsyncGenerator<Uint8Array> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new Error('Empty export response');
+  }
+  let bytes = 0;
+  try {
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      bytes += chunk.value.byteLength;
+      if (bytes > maxBytes) {
+        throw new Error('Export response too large');
+      }
+      yield chunk.value;
+    }
+    if (bytes === 0) {
+      throw new Error('Empty export response');
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
 }
 
 function getExportFilename(disposition: string | null, type: string, exportId: string): string {
