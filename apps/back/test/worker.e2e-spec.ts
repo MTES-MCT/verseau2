@@ -183,9 +183,6 @@ describe('Worker Service (e2e)', () => {
         expect(queueMock.jobs).toEqual([expect.objectContaining({ name: QueueName.process_file })]);
         expect((await app.get(DepotService).findById(depot.id)).antivirusAnalysis).toMatchObject({
           status: 'ignored',
-          scannedAt: null,
-          sha256: null,
-          engineVersion: null,
         });
         queueMock.reset();
         await fileProcessorService.process(job);
@@ -261,7 +258,7 @@ describe('Worker Service (e2e)', () => {
         status: DepotStatus.REJETE,
         step: DepotStep.CONTROLE_FAILED,
         error: DepotError.ANTIVIRUS_RETRY_EXHAUSTED,
-        antivirusAnalysis: { status: 'error', errorCode: null, sha256: null },
+        antivirusAnalysis: { status: 'error' },
       });
     });
 

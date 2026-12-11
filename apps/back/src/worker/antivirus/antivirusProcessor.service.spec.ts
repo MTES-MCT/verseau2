@@ -92,7 +92,7 @@ describe('AntivirusProcessorService', () => {
   it.each([undefined, AntivirusStatus.ERROR])('bypasses scanning when the previous state is %s', async (status) => {
     const { service, scanner, evidence, queue, db, acceptScan, s3, depot } = setup('true');
     if (status) {
-      depot.antivirusAnalysis = { ...cleanAnalysis(job.depotId, job.filePath, buffer), status, retryable: false };
+      depot.antivirusAnalysis = { ...cleanAnalysis(job.depotId, job.filePath), status, retryable: false };
     }
     acceptScan();
     await service.process(nonFinalJob);
@@ -106,7 +106,7 @@ describe('AntivirusProcessorService', () => {
     'skips a previously handed-off %s upload',
     async (status) => {
       const { service, evidence, queue, s3, depot } = setup();
-      depot.antivirusAnalysis = { ...cleanAnalysis(job.depotId, job.filePath, buffer), status };
+      depot.antivirusAnalysis = { ...cleanAnalysis(job.depotId, job.filePath), status };
       await service.process(job);
       expect(s3.downloadStream).not.toHaveBeenCalled();
       expect(evidence.finishScan).not.toHaveBeenCalled();
@@ -120,7 +120,7 @@ describe('AntivirusProcessorService', () => {
     [AntivirusStatus.CLEAN, 'false', 'processing/old.xml'],
   ])('reconciles an old %s analysis without reading the XML', async (status, bypass, filePath) => {
     const { service, evidence, s3, depot } = setup(bypass);
-    depot.antivirusAnalysis = { ...cleanAnalysis(job.depotId, filePath, buffer), status, retryable: false };
+    depot.antivirusAnalysis = { ...cleanAnalysis(job.depotId, filePath), status, retryable: false };
     await service.process(job);
     expect(s3.downloadStream).not.toHaveBeenCalled();
     expect(evidence.finishScan).toHaveBeenCalledWith(job, undefined, 'last', acceptedCallback);

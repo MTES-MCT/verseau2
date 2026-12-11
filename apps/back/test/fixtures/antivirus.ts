@@ -1,20 +1,12 @@
-import { createHash } from 'node:crypto';
 import { AntivirusStatus } from '@lib/dossier';
 import type { AntivirusAnalysisModel } from '@dossier/depot/antivirusAnalysis.model';
 
 /** Opt in only for tests whose subject needs to consume an already-scanned XML. */
-export function cleanAnalysis(depotId: string, filePath: string, buffer: Buffer): AntivirusAnalysisModel {
+export function cleanAnalysis(depotId: string, filePath: string): AntivirusAnalysisModel {
   return {
     depotId,
     filePath,
     status: AntivirusStatus.CLEAN,
-    scannedAt: new Date('2026-11-05T10:00:00Z'),
-    signatureUpdatedAt: new Date('2026-11-05T09:00:00Z'),
-    sha256: createHash('sha256').update(buffer).digest('hex'),
-    engineVersion: 'ClamAV 1.4.3',
-    signatureVersion: '28174',
     retryable: false,
-    errorCode: null,
-    detection: null,
   };
 }

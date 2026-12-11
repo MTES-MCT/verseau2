@@ -22,27 +22,6 @@ export class AntivirusAnalysisEntity extends BaseEntity {
   @Column({ type: 'varchar', default: AntivirusStatus.PENDING })
   status: AntivirusStatus;
 
-  @Column({ type: 'timestamptz', name: 'scanned_at', nullable: true })
-  scannedAt: Date | null;
-
-  @Column({ type: 'varchar', length: 64, nullable: true })
-  sha256: string | null;
-
-  @Column({ type: 'varchar', length: 256, name: 'engine_version', nullable: true })
-  engineVersion: string | null;
-
-  @Column({ type: 'varchar', length: 256, name: 'signature_version', nullable: true })
-  signatureVersion: string | null;
-
-  @Column({ type: 'timestamptz', name: 'signature_updated_at', nullable: true })
-  signatureUpdatedAt: Date | null;
-
-  @Column({ type: 'varchar', length: 256, nullable: true })
-  detection: string | null;
-
-  @Column({ type: 'varchar', length: 256, name: 'error_code', nullable: true })
-  errorCode: string | null;
-
   @Column({ type: 'boolean', nullable: true })
   retryable: boolean | null;
 

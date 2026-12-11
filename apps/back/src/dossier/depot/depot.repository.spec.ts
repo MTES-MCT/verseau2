@@ -25,7 +25,6 @@ describe('DepotRepository antivirus relation isolation and hydration', () => {
     const analysis = Object.assign(new AntivirusAnalysisEntity(), {
       depotId: entity.id,
       status: AntivirusStatus.INFECTED,
-      detection: 'Win.Test.EICAR',
     });
     manager.findOne.mockImplementation((target) => Promise.resolve(target === DepotEntity ? entity : analysis));
     const repository = new DepotRepository(createMock<DataSource>({ createEntityManager: () => manager }));
@@ -38,7 +37,7 @@ describe('DepotRepository antivirus relation isolation and hydration', () => {
     });
     const legacyUpdate = { antivirusAnalysis: { status: AntivirusStatus.CLEAN }, step: DepotStep.CONTROLE_IN_PROGRESS };
     await expect(repository.updateDepot(entity.id, legacyUpdate)).resolves.toMatchObject({
-      antivirusAnalysis: { status: 'infected', detection: 'Win.Test.EICAR' },
+      antivirusAnalysis: { status: 'infected' },
       step: DepotStep.CONTROLE_IN_PROGRESS,
     });
   });

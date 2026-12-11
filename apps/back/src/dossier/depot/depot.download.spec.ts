@@ -69,7 +69,7 @@ describe('user and admin original XML HTTP download gates', () => {
     async (status) => {
       const blockedDepot = mapDepotEntityToModel(
         Object.assign(new DepotEntity(), depot, {
-          antivirusAnalysis: status ? { ...cleanAnalysis(depot.id, path, buffer), status } : undefined,
+          antivirusAnalysis: status ? { ...cleanAnalysis(depot.id, path), status } : undefined,
         }),
       );
       gateway.findDepotById.mockResolvedValue(blockedDepot);
@@ -86,7 +86,7 @@ describe('user and admin original XML HTTP download gates', () => {
     async (status) => {
       gateway.findDepotById.mockResolvedValue({
         ...depot,
-        antivirusAnalysis: { ...cleanAnalysis(depot.id, path, buffer), status },
+        antivirusAnalysis: { ...cleanAnalysis(depot.id, path), status },
       });
       for (const url of xmlRoutes) {
         const response = await request(app.getHttpServer()).get(url).expect(200);
@@ -141,10 +141,10 @@ describe('user and admin original XML HTTP download gates', () => {
     expect(s3.download).not.toHaveBeenCalled();
   });
 
-  it('uses the saved clean verdict without revalidating audit metadata or downloaded bytes', async () => {
+  it('uses the saved clean verdict without revalidating the downloaded bytes', async () => {
     gateway.findDepotById.mockResolvedValue({
       ...depot,
-      antivirusAnalysis: { ...cleanAnalysis(depot.id, path, buffer), sha256: null, engineVersion: null },
+      antivirusAnalysis: cleanAnalysis(depot.id, path),
     });
     const downloaded = Buffer.from('<downloaded/>');
     s3.download.mockResolvedValue(downloaded);
@@ -155,7 +155,7 @@ describe('user and admin original XML HTTP download gates', () => {
   });
 
   it('does not allow a verdict for another object to authorize the current XML', async () => {
-    const changedDepot = { ...depot, antivirusAnalysis: cleanAnalysis(depot.id, 'processing/old.xml', buffer) };
+    const changedDepot = { ...depot, antivirusAnalysis: cleanAnalysis(depot.id, 'processing/old.xml') };
     gateway.findDepotById.mockResolvedValue(changedDepot);
     expect(mapDepotEntityToDepotDto(changedDepot).xmlDownloadAvailable).toBe(false);
     for (const url of xmlRoutes) {

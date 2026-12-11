@@ -52,7 +52,7 @@ describe('CreateAntivirusAnalysis migration', () => {
           DROP CONSTRAINT "CHK_antivirus_analysis_status",
           DROP CONSTRAINT "CHK_antivirus_analysis_verdict_metadata",
           ADD CONSTRAINT "CHK_antivirus_analysis_status" CHECK (status IN ('pending', 'clean', 'infected', 'error')),
-          ADD CONSTRAINT "CHK_antivirus_analysis_verdict_metadata" CHECK (status <> 'clean' OR sha256 IS NOT NULL)
+          ADD CONSTRAINT "CHK_antivirus_analysis_verdict_metadata" CHECK (status <> 'clean' OR file_path IS NOT NULL)
       `);
 
       await expect(db.runMigrations()).resolves.toHaveLength(1);

@@ -1,20 +1,7 @@
 import { AntivirusStatus, canDownloadDepotXml } from '@lib/dossier';
 import type { AntivirusAnalysisEntity } from './antivirusAnalysis.entity';
 
-export type AntivirusAnalysisModel = Pick<
-  AntivirusAnalysisEntity,
-  | 'depotId'
-  | 'filePath'
-  | 'status'
-  | 'scannedAt'
-  | 'sha256'
-  | 'engineVersion'
-  | 'signatureVersion'
-  | 'signatureUpdatedAt'
-  | 'detection'
-  | 'errorCode'
-  | 'retryable'
->;
+export type AntivirusAnalysisModel = Pick<AntivirusAnalysisEntity, 'depotId' | 'filePath' | 'status' | 'retryable'>;
 
 export function canDownloadAnalyzedXml(
   filePath: string | undefined,
@@ -33,13 +20,6 @@ export function normalizeAntivirusAnalysis(
       depotId,
       filePath: analysis.filePath,
       status: analysis.status,
-      scannedAt: analysis.scannedAt,
-      sha256: analysis.sha256,
-      engineVersion: analysis.engineVersion,
-      signatureVersion: analysis.signatureVersion,
-      signatureUpdatedAt: analysis.signatureUpdatedAt,
-      detection: analysis.detection,
-      errorCode: analysis.errorCode,
       retryable: analysis.retryable,
     };
   }
@@ -47,13 +27,6 @@ export function normalizeAntivirusAnalysis(
     depotId,
     filePath: null,
     status: AntivirusStatus.PENDING,
-    scannedAt: null,
-    sha256: null,
-    engineVersion: null,
-    signatureVersion: null,
-    signatureUpdatedAt: null,
-    detection: null,
-    errorCode: null,
     retryable: null,
   };
 }

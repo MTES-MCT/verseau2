@@ -10,13 +10,6 @@ export class CreateAntivirusAnalysis1794268800000 implements MigrationInterface 
         "depot_id" varchar NOT NULL,
         "file_path" varchar,
         "status" varchar NOT NULL DEFAULT 'pending',
-        "scanned_at" timestamptz,
-        "sha256" varchar(64),
-        "engine_version" varchar(256),
-        "signature_version" varchar(256),
-        "signature_updated_at" timestamptz,
-        "detection" varchar(256),
-        "error_code" varchar(256),
         "retryable" boolean,
         CONSTRAINT "UQ_antivirus_analysis_depot_id" UNIQUE ("depot_id"),
         CONSTRAINT "FK_antivirus_analysis_depot" FOREIGN KEY ("depot_id") REFERENCES "depot" ("id") ON DELETE CASCADE

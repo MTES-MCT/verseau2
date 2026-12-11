@@ -56,7 +56,7 @@ describe('DepotAntivirusRepository', () => {
     for (const value of [undefined, null]) {
       depot.antivirusAnalysis = value;
       const model = mapDepotEntityToModel(depot);
-      expect(model.antivirusAnalysis).toMatchObject({ status: 'pending', sha256: null, filePath: null });
+      expect(model.antivirusAnalysis).toMatchObject({ status: 'pending', filePath: null });
       expect(mapDepotEntityToDepotDto(model).antivirusStatus).toBe('pending');
     }
   });
@@ -78,13 +78,6 @@ describe('DepotAntivirusRepository', () => {
         depotId,
         filePath,
         status: 'clean',
-        sha256: null,
-        scannedAt: expect.any(Date) as unknown,
-        engineVersion: null,
-        signatureVersion: null,
-        signatureUpdatedAt: null,
-        detection: null,
-        errorCode: null,
         retryable: false,
       });
       expect(onAccepted).toHaveBeenCalledWith({ executeSql: expect.any(Function) as unknown });
@@ -107,13 +100,6 @@ describe('DepotAntivirusRepository', () => {
     expect(analysis).toMatchObject({
       status: 'ignored',
       filePath,
-      scannedAt: null,
-      sha256: null,
-      engineVersion: null,
-      signatureVersion: null,
-      signatureUpdatedAt: null,
-      detection: null,
-      errorCode: null,
       retryable: false,
     });
     await repository.finishScan(job, { verdict: 'ignored' }, 'retry', onAccepted);
@@ -123,13 +109,13 @@ describe('DepotAntivirusRepository', () => {
 
   it('updates the same analysis from temporary failure to clean on retry', async () => {
     await expect(repository.finishScan(job, transient, 'retry', onAccepted)).resolves.toBe('ANTIVIRUS_RETRY');
-    expect(analysis).toMatchObject({ status: 'error', errorCode: null, retryable: true });
+    expect(analysis).toMatchObject({ status: 'error', retryable: true });
     expect(depot.status).toBe(DepotStatus.EN_COURS_DE_TRAITEMENT);
     expect(onAccepted).not.toHaveBeenCalled();
     const previous = analysis;
     await repository.finishScan(job, clean, 'retry', onAccepted);
     expect(analysis).toBe(previous);
-    expect(analysis).toMatchObject({ status: 'clean', errorCode: null, retryable: false });
+    expect(analysis).toMatchObject({ status: 'clean', retryable: false });
     expect(onAccepted).toHaveBeenCalledTimes(1);
   });
 
@@ -158,7 +144,7 @@ describe('DepotAntivirusRepository', () => {
     async (result) => {
       await repository.finishScan(job, result, 'retry', onAccepted);
       await repository.finishScan(job, rejected, 'retry', onAccepted);
-      expect(analysis).toMatchObject({ status: 'rejected', detection: null });
+      expect(analysis).toMatchObject({ status: 'rejected' });
       expect(depot.error).toBe(DepotError.ANTIVIRUS_REJECTED);
       expect(onAccepted).toHaveBeenCalledTimes(1);
     },
@@ -185,7 +171,7 @@ describe('DepotAntivirusRepository', () => {
       status: AntivirusStatus.CLEAN,
     });
     await repository.finishScan(job, undefined, 'last', onAccepted);
-    expect(analysis).toMatchObject({ status: 'error', errorCode: null, retryable: false });
+    expect(analysis).toMatchObject({ status: 'error', retryable: false });
     expect(onAccepted).not.toHaveBeenCalled();
   });
 

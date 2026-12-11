@@ -54,13 +54,6 @@ export class DepotAntivirusRepository implements DepotAntivirusGateway {
         Object.assign(analysis, {
           filePath,
           status: verdictStatus[next.verdict],
-          scannedAt: next.verdict === 'ignored' ? null : new Date(),
-          sha256: null,
-          engineVersion: null,
-          signatureVersion: null,
-          signatureUpdatedAt: null,
-          detection: null,
-          errorCode: null,
           retryable,
         });
         await manager.save(analysis);
