@@ -12,11 +12,16 @@ import type { FichierDeDepot } from '@dossier/depot/file/file';
 import { AntivirusGateway, scanFailure, type ScanLogMetadata } from '@infra/antivirus/antivirus.gateway';
 import { isAntivirusBypassed, resolveAntivirusTimeoutMs } from '@infra/antivirus/antivirus.config';
 import { S3 } from '@infra/s3/s3';
-import { QueueGateway, QueueName, type Queue, type QueueJob } from '@queue/queue';
+import { QueueGateway, QueueName, type Queue } from '@queue/queue';
 import type { AsyncTask } from '@worker/asyncTask';
 
+type AntivirusScanJob = FichierDeDepot & {
+  correlationId?: string;
+  isFinalAttempt?: boolean;
+};
+
 @Injectable()
-export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
+export class AntivirusProcessorService implements AsyncTask<AntivirusScanJob> {
   constructor(
     @Inject(DepotGateway) private readonly depots: DepotGateway,
     @Inject(S3) private readonly s3: S3,
@@ -26,10 +31,7 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
     private readonly config: ConfigService,
   ) {}
 
-  async process(
-    job: FichierDeDepot & { correlationId?: string },
-    { retryCount = 0, retryLimit = 0 }: Pick<QueueJob, 'retryCount' | 'retryLimit'> = {},
-  ) {
+  async process({ isFinalAttempt = true, ...job }: AntivirusScanJob): Promise<void> {
     let retryReason: string | undefined;
     try {
       const depot = await this.depots.findDepotById(job.depotId);
@@ -55,17 +57,12 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
           });
         }
       }
-      retryReason = await this.evidence.finishScan(
-        job,
-        result,
-        retryCount < retryLimit ? 'retry' : 'last',
-        async (db) => {
-          const id = await this.queue.send(QueueName.process_file, job, { db });
-          if (!id) {
-            throw new Error('Failed to enqueue process_file');
-          }
-        },
-      );
+      retryReason = await this.evidence.finishScan(job, result, isFinalAttempt ? 'last' : 'retry', async (db) => {
+        const id = await this.queue.send(QueueName.process_file, job, { db });
+        if (!id) {
+          throw new Error('Failed to enqueue process_file');
+        }
+      });
     } catch {
       // The queue retries operational failures; never log raw SDK/client exceptions.
       throw new Error('ANTIVIRUS_RETRY');

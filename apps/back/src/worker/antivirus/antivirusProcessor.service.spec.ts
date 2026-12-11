@@ -16,7 +16,7 @@ describe('AntivirusProcessorService', () => {
   const job = { depotId: 'dep_1', filePath: 'depots/dep_1/file.xml', utilisateur: { id: 'u1', nom: 'N', prenom: 'P' } };
   const fileName = 'Bilan été.xml';
   const buffer = Buffer.from('<root/>');
-  const retry = { retryCount: 0, retryLimit: 3 };
+  const nonFinalJob = { ...job, isFinalAttempt: false };
   const acceptedCallback = expect.any(Function) as unknown;
 
   function setup(bypass = 'false', timeoutMs = 150_000) {
@@ -70,7 +70,7 @@ describe('AntivirusProcessorService', () => {
     });
     acceptScan();
 
-    const processing = service.process(scanJob, retry);
+    const processing = service.process({ ...scanJob, isFinalAttempt: false });
     await scanning;
     const deadline = s3.downloadStream.mock.calls[0][1];
     expect(deadline).toBeInstanceOf(AbortSignal);
@@ -95,7 +95,7 @@ describe('AntivirusProcessorService', () => {
       depot.antivirusAnalysis = { ...cleanAnalysis(job.depotId, job.filePath, buffer), status, retryable: false };
     }
     acceptScan();
-    await service.process(job, retry);
+    await service.process(nonFinalJob);
     expect(evidence.finishScan).toHaveBeenCalledWith(job, { verdict: 'ignored' }, 'retry', acceptedCallback);
     expect(queue.send).toHaveBeenCalledWith(QueueName.process_file, job, { db });
     expect(s3.downloadStream).not.toHaveBeenCalled();
@@ -142,27 +142,24 @@ describe('AntivirusProcessorService', () => {
     const failure = scanFailure('BUSY', true);
     scanner.scanStream.mockResolvedValue(failure);
     evidence.finishScan.mockResolvedValueOnce('BUSY');
-    await expect(service.process(job, { retryCount: 3, retryLimit: 4 })).rejects.toThrow('BUSY');
+    await expect(service.process(nonFinalJob)).rejects.toThrow('BUSY');
     expect(evidence.finishScan).toHaveBeenCalledWith(job, failure, 'retry', acceptedCallback);
-    await expect(service.process(job, retry)).resolves.toBeUndefined(); // a concurrent accepted handoff
+    await expect(service.process(nonFinalJob)).resolves.toBeUndefined(); // a concurrent accepted handoff
     expect(queue.send).not.toHaveBeenCalled();
   });
 
-  it.each([{ retryCount: 3, retryLimit: 3 }, {}, { retryCount: Number.NaN, retryLimit: 3 }])(
-    'finalizes without retry on the last attempt (%j)',
-    async (attempt) => {
-      const { service, scanner, evidence } = setup();
-      const failure = scanFailure('BUSY', true);
-      scanner.scanStream.mockResolvedValue(failure);
-      await service.process(job, attempt);
-      expect(evidence.finishScan).toHaveBeenCalledWith(job, failure, 'last', acceptedCallback);
-    },
-  );
+  it.each([true, undefined])('finalizes without retry when isFinalAttempt is %s', async (isFinalAttempt) => {
+    const { service, scanner, evidence } = setup();
+    const failure = scanFailure('BUSY', true);
+    scanner.scanStream.mockResolvedValue(failure);
+    await service.process({ ...job, isFinalAttempt });
+    expect(evidence.finishScan).toHaveBeenCalledWith(job, failure, 'last', acceptedCallback);
+  });
 
   it('does not include storage or DB exception text in queue failures', async () => {
     const { service, evidence } = setup();
     evidence.finishScan.mockRejectedValue(new Error('private.xml PRIVATE_TOKEN'));
-    await expect(service.process(job, retry)).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
+    await expect(service.process(nonFinalJob)).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
   });
 
   it('retries when the transactional handoff returns no job ID or throws', async () => {
@@ -170,9 +167,9 @@ describe('AntivirusProcessorService', () => {
     queue.send.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('queue unavailable'));
 
     acceptScan();
-    await expect(service.process(job, retry)).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
+    await expect(service.process(nonFinalJob)).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
     acceptScan();
-    await expect(service.process(job, retry)).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
+    await expect(service.process(nonFinalJob)).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
   });
 
   it('does not accept a clean verdict received after the deadline', async () => {
@@ -183,7 +180,7 @@ describe('AntivirusProcessorService', () => {
       controller.abort();
       return Promise.resolve(cleanScan(buffer));
     });
-    await service.process(job, retry);
+    await service.process(nonFinalJob);
     expect(evidence.finishScan).toHaveBeenCalledWith(
       job,
       scanFailure('SCANNER_TIMEOUT', true),
@@ -201,7 +198,7 @@ describe('AntivirusProcessorService', () => {
           deadline!.addEventListener('abort', () => reject(new Error('S3 interrupted')), { once: true });
         }),
     );
-    await service.process(job, retry);
+    await service.process(nonFinalJob);
     expect(evidence.finishScan).toHaveBeenCalledWith(
       job,
       scanFailure('SCANNER_TIMEOUT', true),
@@ -219,7 +216,7 @@ describe('AntivirusProcessorService', () => {
       controller.abort();
       return Promise.resolve({ stream: source, size: buffer.length });
     });
-    await service.process(job, retry);
+    await service.process(nonFinalJob);
     expect(source.destroyed).toBe(true);
     expect(scanner.scanStream).not.toHaveBeenCalled();
     expect(evidence.finishScan).toHaveBeenCalledWith(

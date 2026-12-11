@@ -218,14 +218,14 @@ describe('Worker Service (e2e)', () => {
       const scanner = app.get(AntivirusProcessorService);
       queueMock.setFailure(true);
       try {
-        await expect(scanner.process(job, { retryCount: 0, retryLimit: 3 })).rejects.toThrow('ANTIVIRUS_RETRY');
+        await expect(scanner.process({ ...job, isFinalAttempt: false })).rejects.toThrow('ANTIVIRUS_RETRY');
       } finally {
         queueMock.setFailure(false);
       }
       expect(await dataSource.getRepository(AntivirusAnalysisEntity).countBy({ depotId: depot.id })).toBe(0);
       expect((await app.get(DepotService).findById(depot.id)).step).toBe(DepotStep.PENDING);
-      await scanner.process(job, { retryCount: 1, retryLimit: 3 });
-      await scanner.process(job, { retryCount: 2, retryLimit: 3 });
+      await scanner.process({ ...job, isFinalAttempt: false });
+      await scanner.process({ ...job, isFinalAttempt: false });
       expect(queueMock.jobs).toEqual([expect.objectContaining({ name: QueueName.process_file })]);
       expect((await app.get(DepotService).findById(depot.id)).antivirusAnalysis?.status).toBe('clean');
       expect((await app.get(DepotService).findById(depot.id)).status).toBe(DepotStatus.EN_COURS_DE_TRAITEMENT);
@@ -249,8 +249,8 @@ describe('Worker Service (e2e)', () => {
         utilisateur: { id: 'user_001', nom: 'Test', prenom: 'User' },
       };
       await Promise.all([
-        app.get(AntivirusProcessorService).process(job, { retryCount: 0, retryLimit: 3 }),
-        app.get(AntivirusProcessorService).process(job, { retryCount: 0, retryLimit: 3 }),
+        app.get(AntivirusProcessorService).process({ ...job, isFinalAttempt: false }),
+        app.get(AntivirusProcessorService).process({ ...job, isFinalAttempt: false }),
       ]);
       expect(queueMock.jobs).toEqual([expect.objectContaining({ name: QueueName.process_file })]);
       queueMock.reset();
@@ -320,7 +320,7 @@ describe('Worker Service (e2e)', () => {
         filePath: depot.path,
         utilisateur: { id: 'user_001', nom: 'Test', prenom: 'User' },
       };
-      await app.get(AntivirusProcessorService).process(job, { retryCount: 0, retryLimit: 3 });
+      await app.get(AntivirusProcessorService).process({ ...job, isFinalAttempt: false });
       queueMock.reset();
       queueMock.setFailure(true);
       try {

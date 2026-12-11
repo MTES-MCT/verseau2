@@ -6,7 +6,8 @@ import type { PgBoss, SendOptions } from './pgboss';
 import { traceQueueProcess, traceQueuePublish } from '../../monitoring/queueTracing';
 
 export function isFinalAttempt(job: Pick<QueueJob, 'retryCount' | 'retryLimit'>): boolean {
-  return (job.retryCount ?? 0) >= (job.retryLimit ?? 0);
+  // Only assume another retry if the counters show that one remains.
+  return !((job.retryCount ?? 0) < (job.retryLimit ?? 0));
 }
 
 @Injectable()

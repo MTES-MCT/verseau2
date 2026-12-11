@@ -93,18 +93,18 @@ describe('WorkerService', () => {
   });
 
   it.each([
-    [QueueName.antivirus_scan, 'scan', [{ retryCount: 1, retryLimit: 3 }]],
-    [QueueName.process_file, 'process', []],
-  ] as const)('routes %s only to %s and returns its result', async (queueName, processor, extraArgs) => {
+    [QueueName.antivirus_scan, 'scan', { isFinalAttempt: true }],
+    [QueueName.process_file, 'process', {}],
+  ] as const)('routes %s only to %s and returns its result', async (queueName, processor, extraFields) => {
     const { handlers, process, scan } = await setup();
     const processors = { process, scan };
     const result = { processed: true };
     processors[processor].mockResolvedValue(result);
     const data = { depotId: 'dep_1' };
-    const job = { id: 'job_1', data, retryCount: 1, retryLimit: 3, signal: new AbortController().signal };
+    const job = { id: 'job_1', data, retryCount: 3, retryLimit: 3, signal: new AbortController().signal };
 
     await expect(handlers.get(queueName)!([job])).resolves.toBe(result);
-    expect(processors[processor]).toHaveBeenCalledWith(data, ...extraArgs);
+    expect(processors[processor]).toHaveBeenCalledWith({ ...data, ...extraFields });
     expect(process.mock.calls.length + scan.mock.calls.length).toBe(1);
   });
 
@@ -158,10 +158,7 @@ describe('WorkerService', () => {
       expect(process).toHaveBeenCalledWith({ ...job.data, isFinalAttempt: false });
     }
     if (queueName === QueueName.antivirus_scan) {
-      expect(scan).toHaveBeenCalledWith(job.data, {
-        retryCount: 1,
-        retryLimit: 2,
-      });
+      expect(scan).toHaveBeenCalledWith({ ...job.data, isFinalAttempt: false });
     }
   });
 

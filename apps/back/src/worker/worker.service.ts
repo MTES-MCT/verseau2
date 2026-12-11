@@ -69,9 +69,9 @@ export class WorkerService implements OnModuleInit {
                 async () => {
                   const startedAt = this.logJobStarted(context);
                   try {
-                    const result = await this.antivirusProcessorService.process(job.data, {
-                      retryCount: job.retryCount,
-                      retryLimit: job.retryLimit,
+                    const result = await this.antivirusProcessorService.process({
+                      ...job.data,
+                      isFinalAttempt: isFinalAttempt(job),
                     });
                     this.logJobCompleted(context, startedAt);
                     return result;

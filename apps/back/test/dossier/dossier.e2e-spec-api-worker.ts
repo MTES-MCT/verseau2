@@ -379,7 +379,7 @@ describe('Dossier E2E - Real Queue Processing', () => {
       const processor = app.get(AntivirusProcessorService);
       const job = { depotId: depot.id, filePath: depot.path, utilisateur: { id: testUserId, nom: 'N', prenom: 'P' } };
       try {
-        await expect(processor.process(job, { retryCount: 0, retryLimit: 3 })).rejects.toThrow('ANTIVIRUS_RETRY');
+        await expect(processor.process({ ...job, isFinalAttempt: false })).rejects.toThrow('ANTIVIRUS_RETRY');
         expect(await getJobsForDepot(dataSource, QueueName.process_file, depot.id)).toHaveLength(0);
         expect(await dataSource.getRepository(AntivirusAnalysisEntity).countBy({ depotId: depot.id })).toBe(0);
       } finally {
