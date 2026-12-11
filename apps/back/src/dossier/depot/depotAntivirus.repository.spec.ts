@@ -2,14 +2,13 @@
 import { createMock } from '@golevelup/ts-jest';
 import { DataSource, EntityManager } from 'typeorm';
 import { AntivirusStatus, DepotStatus, DepotStep, type AntivirusScanResponse } from '@lib/dossier';
-import { QueueName, type Queue } from '@queue/queue';
 import { cleanScan } from '../../../test/fixtures/antivirus';
 import { DepotEntity } from './depot.entity';
 import { AntivirusAnalysisEntity } from './antivirusAnalysis.entity';
 import { DepotAntivirusRepository } from './depotAntivirus.repository';
 import { DepotError } from './depotError';
 import { mapDepotEntityToModel, mapDepotEntityToDepotDto } from './depot.mapper';
-import type { AntivirusCompletionResult } from './depotAntivirus.gateway';
+import type { AntivirusCompletionResult, OnAntivirusAccepted } from './depotAntivirus.gateway';
 
 describe('DepotAntivirusRepository', () => {
   const filePath = 'processing/frozen.xml';
@@ -24,7 +23,7 @@ describe('DepotAntivirusRepository', () => {
   let repository: DepotAntivirusRepository;
   let depot: DepotEntity;
   let analysis: AntivirusAnalysisEntity | null;
-  let queue: ReturnType<typeof createMock<Queue>>;
+  const onAccepted = jest.fn<ReturnType<OnAntivirusAccepted>, Parameters<OnAntivirusAccepted>>();
 
   beforeEach(() => {
     manager = createMock<EntityManager>();
@@ -50,9 +49,8 @@ describe('DepotAntivirusRepository', () => {
       }
       return Promise.resolve(value);
     });
-    queue = createMock<Queue>();
-    queue.send.mockResolvedValue('job-id');
-    repository = new DepotAntivirusRepository(dataSource, queue);
+    onAccepted.mockReset().mockResolvedValue(undefined);
+    repository = new DepotAntivirusRepository(dataSource);
   });
 
   it('normalizes missing evidence as pending in the model and public DTO', () => {
@@ -65,12 +63,12 @@ describe('DepotAntivirusRepository', () => {
   });
 
   it.each([null, AntivirusStatus.LEGACY_UNVERIFIED])(
-    'replaces %s with clean evidence and enqueues once',
+    'replaces %s with clean evidence and calls the handoff once',
     async (status) => {
       if (status) {
         analysis = Object.assign(new AntivirusAnalysisEntity(), { depotId, filePath, status });
       }
-      await repository.finishScan(job, clean, 'retry');
+      await repository.finishScan(job, clean, 'retry', onAccepted);
       expect(manager.findOne).toHaveBeenCalledTimes(2);
       expect(manager.findOne).toHaveBeenNthCalledWith(1, DepotEntity, {
         where: { id: depotId },
@@ -90,25 +88,23 @@ describe('DepotAntivirusRepository', () => {
         errorCode: null,
         retryable: false,
       });
-      expect(queue.send).toHaveBeenCalledWith(QueueName.process_file, job, {
-        db: { executeSql: expect.any(Function) as unknown },
-      });
-      const db = queue.send.mock.calls[0][2]!.db!;
+      expect(onAccepted).toHaveBeenCalledWith({ executeSql: expect.any(Function) as unknown });
+      const [db] = onAccepted.mock.calls[0];
       manager.query.mockResolvedValue([{ id: 'job-id' }]);
       await expect(db.executeSql('SELECT $1', ['value'])).resolves.toEqual({ rows: [{ id: 'job-id' }] });
       expect(manager.query).toHaveBeenCalledWith('SELECT $1', ['value']);
 
-      await repository.finishScan(job, clean, 'retry');
-      await repository.finishScan(job, transient, 'retry');
-      await repository.finishScan(job, transient, 'last');
+      await repository.finishScan(job, clean, 'retry', onAccepted);
+      await repository.finishScan(job, transient, 'retry', onAccepted);
+      await repository.finishScan(job, transient, 'last', onAccepted);
       expect(manager.save).toHaveBeenCalledTimes(1);
-      expect(queue.send).toHaveBeenCalledTimes(1);
+      expect(onAccepted).toHaveBeenCalledTimes(1);
     },
   );
 
   it('records bypass without fabricating scanner evidence, and never repeats the handoff', async () => {
-    await repository.finishScan(job, transient, 'retry');
-    await repository.finishScan(job, { verdict: 'ignored' }, 'last');
+    await repository.finishScan(job, transient, 'retry', onAccepted);
+    await repository.finishScan(job, { verdict: 'ignored' }, 'last', onAccepted);
     expect(analysis).toMatchObject({
       status: 'ignored',
       filePath,
@@ -121,21 +117,21 @@ describe('DepotAntivirusRepository', () => {
       errorCode: null,
       retryable: false,
     });
-    await repository.finishScan(job, { verdict: 'ignored' }, 'retry');
-    await repository.finishScan(job, transient, 'retry');
-    expect(queue.send).toHaveBeenCalledTimes(1);
+    await repository.finishScan(job, { verdict: 'ignored' }, 'retry', onAccepted);
+    await repository.finishScan(job, transient, 'retry', onAccepted);
+    expect(onAccepted).toHaveBeenCalledTimes(1);
   });
 
   it('updates the same analysis from temporary failure to clean on retry', async () => {
-    await expect(repository.finishScan(job, transient, 'retry')).resolves.toBe(transient.errorCode);
+    await expect(repository.finishScan(job, transient, 'retry', onAccepted)).resolves.toBe(transient.errorCode);
     expect(analysis).toMatchObject({ status: 'error', errorCode: transient.errorCode, retryable: true });
     expect(depot.status).toBe(DepotStatus.EN_COURS_DE_TRAITEMENT);
-    expect(queue.send).not.toHaveBeenCalled();
+    expect(onAccepted).not.toHaveBeenCalled();
     const previous = analysis;
-    await repository.finishScan(job, clean, 'retry');
+    await repository.finishScan(job, clean, 'retry', onAccepted);
     expect(analysis).toBe(previous);
     expect(analysis).toMatchObject({ status: 'clean', errorCode: null, retryable: false });
-    expect(queue.send).toHaveBeenCalledTimes(1);
+    expect(onAccepted).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -143,7 +139,7 @@ describe('DepotAntivirusRepository', () => {
     [limited, 'retry', DepotError.ANTIVIRUS_TECHNICAL_FAILURE],
     [transient, 'last', DepotError.ANTIVIRUS_RETRY_EXHAUSTED],
   ] as const)('persists %j and rejects with %s/%s in the same transaction', async (result, attempt, error) => {
-    await expect(repository.finishScan(job, result, attempt)).resolves.toBeUndefined();
+    await expect(repository.finishScan(job, result, attempt, onAccepted)).resolves.toBeUndefined();
     expect(analysis).toMatchObject({ status: result.verdict === 'infected' ? 'infected' : 'error' });
     expect(depot).toMatchObject({
       status: DepotStatus.REJETE,
@@ -152,39 +148,39 @@ describe('DepotAntivirusRepository', () => {
       error,
     });
     expect(dataSource.transaction).toHaveBeenCalledTimes(1);
-    await repository.finishScan(job, clean, 'retry');
-    await repository.finishScan(job, { verdict: 'ignored' }, 'last');
+    await repository.finishScan(job, clean, 'retry', onAccepted);
+    await repository.finishScan(job, { verdict: 'ignored' }, 'last', onAccepted);
     expect(manager.save).toHaveBeenCalledTimes(2);
-    expect(queue.send).not.toHaveBeenCalled();
+    expect(onAccepted).not.toHaveBeenCalled();
   });
 
   it.each([{ verdict: 'ignored' }, clean] as const)(
     'rejects a late infection after a %s verdict while still pending',
     async (result) => {
-      await repository.finishScan(job, result, 'retry');
-      await repository.finishScan(job, infected, 'retry');
+      await repository.finishScan(job, result, 'retry', onAccepted);
+      await repository.finishScan(job, infected, 'retry', onAccepted);
       expect(analysis).toMatchObject({ status: 'infected', detection: infected.detection });
       expect(depot.error).toBe(DepotError.ANTIVIRUS_INFECTED);
-      expect(queue.send).toHaveBeenCalledTimes(1);
+      expect(onAccepted).toHaveBeenCalledTimes(1);
     },
   );
 
   it('reconciles an infection persisted before the dépôt was rejected', async () => {
     analysis = Object.assign(new AntivirusAnalysisEntity(), { depotId, filePath, status: AntivirusStatus.INFECTED });
-    await repository.finishScan(job, { verdict: 'ignored' }, 'last');
+    await repository.finishScan(job, { verdict: 'ignored' }, 'last', onAccepted);
     expect(depot.error).toBe(DepotError.ANTIVIRUS_INFECTED);
     expect(manager.save).toHaveBeenCalledTimes(1);
-    expect(queue.send).not.toHaveBeenCalled();
+    expect(onAccepted).not.toHaveBeenCalled();
   });
 
   it('refuses a stale job and invalidates clean evidence bound to a different object or digest', async () => {
-    await repository.finishScan({ ...job, filePath: 'stale.xml' }, clean, 'retry');
+    await repository.finishScan({ ...job, filePath: 'stale.xml' }, clean, 'retry', onAccepted);
     expect(manager.save).not.toHaveBeenCalled();
-    await repository.finishScan(job, clean, 'retry');
-    await repository.finishScan(job, { ...clean, sha256: 'b'.repeat(64) }, 'retry');
+    await repository.finishScan(job, clean, 'retry', onAccepted);
+    await repository.finishScan(job, { ...clean, sha256: 'b'.repeat(64) }, 'retry', onAccepted);
     expect(analysis).toMatchObject({ status: 'error', errorCode: 'SCANNER_DIGEST_CHANGED', retryable: false });
     expect(depot.error).toBe(DepotError.ANTIVIRUS_TECHNICAL_FAILURE);
-    expect(queue.send).toHaveBeenCalledTimes(1);
+    expect(onAccepted).toHaveBeenCalledTimes(1);
   });
 
   it('invalidates clean evidence that was saved against an older processing key', async () => {
@@ -193,33 +189,32 @@ describe('DepotAntivirusRepository', () => {
       filePath: 'old.xml',
       status: AntivirusStatus.CLEAN,
     });
-    await repository.finishScan(job, undefined, 'last');
+    await repository.finishScan(job, undefined, 'last', onAccepted);
     expect(analysis).toMatchObject({ status: 'error', errorCode: 'SCANNER_OBJECT_CHANGED', retryable: false });
-    expect(queue.send).not.toHaveBeenCalled();
+    expect(onAccepted).not.toHaveBeenCalled();
   });
 
-  it('does not write or publish for a missing or advanced dépôt', async () => {
+  it('does not write or call the handoff for a missing or advanced dépôt', async () => {
     manager.findOne.mockResolvedValueOnce(null);
-    await repository.finishScan(job, clean, 'last');
+    await repository.finishScan(job, clean, 'last', onAccepted);
     depot.step = DepotStep.CONTROLE_IN_PROGRESS;
-    await repository.finishScan(job, transient, 'last');
+    await repository.finishScan(job, transient, 'last', onAccepted);
     expect(manager.save).not.toHaveBeenCalled();
-    expect(queue.send).not.toHaveBeenCalled();
+    expect(onAccepted).not.toHaveBeenCalled();
   });
 
   it('rejects incomplete success before attempting persistence', async () => {
-    await expect(repository.finishScan(job, { verdict: 'clean' } as AntivirusScanResponse, 'last')).rejects.toThrow();
+    await expect(
+      repository.finishScan(job, { verdict: 'clean' } as AntivirusScanResponse, 'last', onAccepted),
+    ).rejects.toThrow();
     expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 
   it.each([{ verdict: 'ignored' }, clean] satisfies AntivirusCompletionResult[])(
-    'fails finalization on a null or rejected enqueue for %j',
+    'fails finalization when the handoff rejects for %j',
     async (result) => {
-      queue.send.mockResolvedValueOnce(null);
-      await expect(repository.finishScan(job, result, 'retry')).rejects.toThrow('Failed to enqueue');
-      analysis = null;
-      queue.send.mockRejectedValueOnce(new Error('queue unavailable'));
-      await expect(repository.finishScan(job, result, 'retry')).rejects.toThrow('queue unavailable');
+      onAccepted.mockRejectedValueOnce(new Error('queue unavailable'));
+      await expect(repository.finishScan(job, result, 'retry', onAccepted)).rejects.toThrow('queue unavailable');
     },
   );
 });

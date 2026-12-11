@@ -1,17 +1,20 @@
 import { DepotStatus, DepotStep, type AntivirusScanResponse } from '@lib/dossier';
+import type { SendOptions } from '@queue/pgboss';
 import type { DepotModel } from './depot.model';
 import type { FichierDeDepot } from './file/file';
 
 /** The ignored outcome is internal only; it is not a scanner HTTP verdict. */
 export type AntivirusCompletionResult = AntivirusScanResponse | { verdict: 'ignored' };
 export type AntivirusAttempt = 'retry' | 'last';
+export type OnAntivirusAccepted = (db: NonNullable<SendOptions['db']>) => Promise<void>;
 
 export interface DepotAntivirusGateway {
-  /** Atomically apply evidence, reject the dépôt or hand it off. Returns a retry reason after commit, if needed. */
+  /** Runs onAccepted for newly accepted evidence in the same transaction. Returns a retry reason after commit, if needed. */
   finishScan(
-    job: FichierDeDepot,
+    file: Pick<FichierDeDepot, 'depotId' | 'filePath'>,
     result: AntivirusCompletionResult | undefined,
     attempt: AntivirusAttempt,
+    onAccepted: OnAntivirusAccepted,
   ): Promise<string | undefined>;
 }
 

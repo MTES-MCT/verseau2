@@ -286,6 +286,7 @@ describe('Worker Service (e2e)', () => {
           job,
           { ...cleanScan(Buffer.from('<root/>')), verdict: 'infected', detection: 'Eicar-Test-Signature' },
           'retry',
+          jest.fn(),
         );
       const download = jest.spyOn(s3Mock, 'download');
       try {

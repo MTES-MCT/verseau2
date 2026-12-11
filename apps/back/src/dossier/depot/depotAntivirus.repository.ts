@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import {
   AntivirusStatus,
@@ -7,13 +7,13 @@ import {
   antivirusScanResponseSchema,
   isAntivirusAccepted,
 } from '@lib/dossier';
-import { QueueGateway, QueueName, type Queue } from '@queue/queue';
 import { DepotEntity } from './depot.entity';
 import {
   DepotAntivirusGateway,
   isAwaitingAntivirus,
   type AntivirusAttempt,
   type AntivirusCompletionResult,
+  type OnAntivirusAccepted,
 } from './depotAntivirus.gateway';
 import { AntivirusAnalysisEntity } from './antivirusAnalysis.entity';
 import { DepotError } from './depotError';
@@ -29,16 +29,17 @@ const verdictStatus = {
 
 @Injectable()
 export class DepotAntivirusRepository implements DepotAntivirusGateway {
-  constructor(
-    private readonly dataSource: DataSource,
-    @Inject(QueueGateway) private readonly queue: Queue,
-  ) {}
+  constructor(private readonly dataSource: DataSource) {}
 
-  async finishScan(job: FichierDeDepot, result: AntivirusCompletionResult | undefined, attempt: AntivirusAttempt) {
+  async finishScan(
+    { depotId, filePath }: Pick<FichierDeDepot, 'depotId' | 'filePath'>,
+    result: AntivirusCompletionResult | undefined,
+    attempt: AntivirusAttempt,
+    onAccepted: OnAntivirusAccepted,
+  ) {
     // Validate custom adapters too: incomplete evidence must not authorize processing.
     const verdict = !result || result.verdict === 'ignored' ? result : antivirusScanResponseSchema.parse(result);
     return this.dataSource.transaction(async (manager) => {
-      const { depotId, filePath } = job;
       const depot = await manager.findOne(DepotEntity, { where: { id: depotId }, lock: { mode: 'pessimistic_write' } });
       if (!depot || !isAwaitingAntivirus(depot, filePath)) {
         return;
@@ -65,12 +66,9 @@ export class DepotAntivirusRepository implements DepotAntivirusGateway {
         await manager.save(analysis);
 
         if (isAntivirusAccepted(analysis.status)) {
-          const id = await this.queue.send(QueueName.process_file, job, {
-            db: { executeSql: async (sql, values) => ({ rows: await manager.query<object[]>(sql, values) }) },
+          await onAccepted({
+            executeSql: async (sql, values) => ({ rows: await manager.query<object[]>(sql, values) }),
           });
-          if (!id) {
-            throw new Error('Failed to enqueue process_file');
-          }
           return;
         }
         if (scan?.retryable && attempt === 'retry') {

@@ -12,7 +12,7 @@ import type { FichierDeDepot } from '@dossier/depot/file/file';
 import { AntivirusGateway, scanFailure, type ScanLogMetadata } from '@infra/antivirus/antivirus.gateway';
 import { isAntivirusBypassed, resolveAntivirusTimeoutMs } from '@infra/antivirus/antivirus.config';
 import { S3 } from '@infra/s3/s3';
-import type { QueueJob } from '@queue/queue';
+import { QueueGateway, QueueName, type Queue, type QueueJob } from '@queue/queue';
 import type { AsyncTask } from '@worker/asyncTask';
 
 @Injectable()
@@ -22,6 +22,7 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
     @Inject(S3) private readonly s3: S3,
     @Inject(AntivirusGateway) private readonly antivirus: AntivirusGateway,
     @Inject(DepotAntivirusGateway) private readonly evidence: DepotAntivirusGateway,
+    @Inject(QueueGateway) private readonly queue: Queue,
     private readonly config: ConfigService,
   ) {}
 
@@ -54,7 +55,17 @@ export class AntivirusProcessorService implements AsyncTask<FichierDeDepot> {
           });
         }
       }
-      retryReason = await this.evidence.finishScan(job, result, retryCount < retryLimit ? 'retry' : 'last');
+      retryReason = await this.evidence.finishScan(
+        job,
+        result,
+        retryCount < retryLimit ? 'retry' : 'last',
+        async (db) => {
+          const id = await this.queue.send(QueueName.process_file, job, { db });
+          if (!id) {
+            throw new Error('Failed to enqueue process_file');
+          }
+        },
+      );
     } catch {
       // The queue retries operational failures; never log raw SDK/client exceptions.
       throw new Error('ANTIVIRUS_RETRY');
