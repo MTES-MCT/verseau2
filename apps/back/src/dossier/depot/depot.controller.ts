@@ -101,6 +101,8 @@ export class DepotController {
       status,
       antivirusTechnicalFailure,
       antivirusThreatDetected: status === DepotStatus.REJETE && depot.error === DepotError.ANTIVIRUS_INFECTED,
+      ...(status === DepotStatus.REJETE &&
+        depot.error === DepotError.ANTIVIRUS_REJECTED && { antivirusRejected: true }),
     };
   }
 

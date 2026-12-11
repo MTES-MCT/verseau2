@@ -93,7 +93,7 @@ describe('Antivirus configuration and DI', () => {
     expect(validateEnv(bypassEnv)).toBe(bypassEnv);
     const gateway = createAntivirusGateway(new ConfigService(bypassEnv));
     await expect(gateway.scanStream(Readable.from([Buffer.from('xml')]), 3)).resolves.toMatchObject({
-      errorCode: 'SCANNER_BYPASSED',
+      verdict: 'error',
     });
     expect(antivirusScanResponseSchema.safeParse({ verdict: 'ignored' }).success).toBe(false);
   });
@@ -101,7 +101,7 @@ describe('Antivirus configuration and DI', () => {
   it('allows an unrelated nonproduction app to boot without ever approving a scan', async () => {
     const gateway = createAntivirusGateway(new ConfigService({ NODE_ENV: 'test' }));
     await expect(gateway.scanStream(Readable.from([Buffer.from('xml')]), 3)).resolves.toMatchObject({
-      errorCode: 'SCANNER_NOT_CONFIGURED',
+      verdict: 'error',
       retryable: false,
     });
   });
@@ -116,8 +116,6 @@ describe('Antivirus configuration and DI', () => {
       .scanStream(Readable.from([Buffer.from('xml')]), 3);
     expect(response).toMatchObject({
       verdict: 'clean',
-      engineVersion: 'mock',
-      signatureVersion: '0',
     });
     expect(antivirusScanResponseSchema.safeParse(response).success).toBe(true);
     await module.close();

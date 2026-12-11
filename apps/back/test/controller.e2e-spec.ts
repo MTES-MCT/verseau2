@@ -634,6 +634,7 @@ describe('Depot access guards (e2e)', () => {
     it.each([
       [DepotError.ANTIVIRUS_RETRY_EXHAUSTED, true, false],
       [DepotError.ANTIVIRUS_INFECTED, false, true],
+      [DepotError.ANTIVIRUS_REJECTED, false, false],
       [DepotError.XML_INVALID, false, false],
     ])(
       '/depot/:id/status (GET) - Reports whether antivirus caused the rejection for %s',
@@ -646,7 +647,12 @@ describe('Depot access guards (e2e)', () => {
         return request(app.getHttpServer())
           .get(`/depot/${DEPOT_ID}/status`)
           .set('Cookie', ['access_token=token-user-1'])
-          .expect(200, { status: DepotStatus.REJETE, antivirusTechnicalFailure, antivirusThreatDetected });
+          .expect(200, {
+            status: DepotStatus.REJETE,
+            antivirusTechnicalFailure,
+            antivirusThreatDetected,
+            ...(error === DepotError.ANTIVIRUS_REJECTED && { antivirusRejected: true }),
+          });
       },
     );
 

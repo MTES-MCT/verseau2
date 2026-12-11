@@ -172,6 +172,12 @@ describe('ControlePage', () => {
     expect(screen.queryByText(/veuillez réessayer ultérieurement/i)).not.toBeInTheDocument();
   });
 
+  it('reports a scanner rejection without claiming a threat was detected', async () => {
+    mockFetchDepotStatus.mockResolvedValue({ status: DepotStatus.REJETE, antivirusRejected: true });
+    renderControlePage(null);
+    expect(await screen.findByText('Le fichier a été refusé par le contrôle antivirus.')).toBeVisible();
+  });
+
   it('shows a general rejection message when the deposit was not rejected by antivirus', async () => {
     mockFetchDepotStatus.mockResolvedValue({ status: DepotStatus.REJETE, antivirusTechnicalFailure: false });
     mockFetchControles.mockResolvedValue([]);

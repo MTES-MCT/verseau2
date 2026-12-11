@@ -8,33 +8,25 @@ export interface EngineMetadata {
 }
 
 export interface ScanResult {
-  verdict: 'clean' | 'infected' | 'unscannable' | 'error';
-  scannedAt: string;
-  sha256: string | null;
-  engineVersion: string | null;
-  signatureVersion: string | null;
-  signatureUpdatedAt: string | null;
-  detection?: string;
-  errorCode?: keyof typeof failures;
-  retryable: boolean;
+  verdict: 'clean' | 'rejected' | 'error';
 }
 
 const failures = {
-  SCAN_LIMIT_EXCEEDED: { status: 200, verdict: 'unscannable', retryable: false },
-  ENCRYPTED_CONTENT: { status: 200, verdict: 'unscannable', retryable: false },
-  PAYLOAD_TOO_LARGE: { status: 413, verdict: 'unscannable', retryable: false },
-  INVALID_REQUEST: { status: 400, verdict: 'error', retryable: false },
-  TRUNCATED_REQUEST: { status: 400, verdict: 'error', retryable: false },
-  UNAUTHORIZED: { status: 401, verdict: 'error', retryable: false },
-  NOT_FOUND: { status: 404, verdict: 'error', retryable: false },
-  UNSUPPORTED_MEDIA_TYPE: { status: 415, verdict: 'error', retryable: false },
-  BUSY: { status: 503, verdict: 'error', retryable: true },
-  CLAMD_UNAVAILABLE: { status: 503, verdict: 'error', retryable: true },
-  CLAMD_PROTOCOL: { status: 503, verdict: 'error', retryable: false },
-  STALE_SIGNATURES: { status: 503, verdict: 'error', retryable: true },
-  ENGINE_CHANGED: { status: 503, verdict: 'error', retryable: true },
-  SCAN_TIMEOUT: { status: 504, verdict: 'error', retryable: true },
-  INTERNAL_ERROR: { status: 500, verdict: 'error', retryable: false },
+  SCAN_LIMIT_EXCEEDED: { status: 200, verdict: 'rejected' },
+  ENCRYPTED_CONTENT: { status: 200, verdict: 'rejected' },
+  PAYLOAD_TOO_LARGE: { status: 413, verdict: 'rejected' },
+  INVALID_REQUEST: { status: 400, verdict: 'error' },
+  TRUNCATED_REQUEST: { status: 400, verdict: 'error' },
+  UNAUTHORIZED: { status: 401, verdict: 'error' },
+  NOT_FOUND: { status: 404, verdict: 'error' },
+  UNSUPPORTED_MEDIA_TYPE: { status: 415, verdict: 'error' },
+  BUSY: { status: 503, verdict: 'error' },
+  CLAMD_UNAVAILABLE: { status: 503, verdict: 'error' },
+  CLAMD_PROTOCOL: { status: 500, verdict: 'error' },
+  STALE_SIGNATURES: { status: 503, verdict: 'error' },
+  ENGINE_CHANGED: { status: 503, verdict: 'error' },
+  SCAN_TIMEOUT: { status: 504, verdict: 'error' },
+  INTERNAL_ERROR: { status: 500, verdict: 'error' },
 } as const;
 
 export class ScanFailure extends Error {
@@ -48,18 +40,7 @@ export class ScanFailure extends Error {
   get status(): number {
     return failures[this.errorCode].status;
   }
-}
-
-export function failureResult(error: ScanFailure, metadata?: EngineMetadata, sha256: string | null = null): ScanResult {
-  const { verdict, retryable } = failures[error.errorCode];
-  return {
-    verdict,
-    scannedAt: new Date().toISOString(),
-    sha256,
-    engineVersion: metadata?.engineVersion ?? null,
-    signatureVersion: metadata?.signatureVersion ?? null,
-    signatureUpdatedAt: metadata?.signatureUpdatedAt ?? null,
-    errorCode: error.errorCode,
-    retryable,
-  };
+  get verdict(): 'rejected' | 'error' {
+    return failures[this.errorCode].verdict;
+  }
 }

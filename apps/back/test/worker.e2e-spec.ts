@@ -9,7 +9,6 @@ import { DepotAntivirusGateway } from '@dossier/depot/depotAntivirus.gateway';
 import { DepotAntivirusRepository } from '@dossier/depot/depotAntivirus.repository';
 import { AntivirusGateway } from '@infra/antivirus/antivirus.gateway';
 import { MockAntivirusGateway } from '@infra/antivirus/antivirus.mock';
-import { cleanScan } from './fixtures/antivirus';
 import { DepotService } from '@dossier/depot/depot.service';
 import { DepotRepository } from '@dossier/depot/depot.repository';
 import { DepotGateway } from '@dossier/depot/depot.gateway';
@@ -262,7 +261,7 @@ describe('Worker Service (e2e)', () => {
         status: DepotStatus.REJETE,
         step: DepotStep.CONTROLE_FAILED,
         error: DepotError.ANTIVIRUS_RETRY_EXHAUSTED,
-        antivirusAnalysis: { status: 'error', errorCode: 'ANTIVIRUS_RETRY', sha256: null },
+        antivirusAnalysis: { status: 'error', errorCode: null, sha256: null },
       });
     });
 
@@ -351,12 +350,7 @@ describe('Worker Service (e2e)', () => {
 
       await app
         .get<DepotAntivirusGateway>(DepotAntivirusGateway)
-        .finishScan(
-          job,
-          { ...cleanScan(Buffer.from('<root/>')), verdict: 'infected', detection: 'Eicar-Test-Signature' },
-          'retry',
-          jest.fn(),
-        );
+        .finishScan(job, { verdict: 'rejected' }, 'retry', jest.fn());
       const download = jest.spyOn(s3Mock, 'download');
       try {
         await fileProcessorService.process(job);
@@ -365,7 +359,7 @@ describe('Worker Service (e2e)', () => {
         expect(await app.get(DepotService).findById(depot.id)).toMatchObject({
           status: DepotStatus.REJETE,
           step: DepotStep.CONTROLE_FAILED,
-          antivirusAnalysis: { status: 'infected' },
+          antivirusAnalysis: { status: 'rejected' },
         });
       } finally {
         download.mockRestore();

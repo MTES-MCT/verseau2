@@ -22,9 +22,8 @@ import type { FichierDeDepot } from './file/file';
 const verdictStatus = {
   clean: AntivirusStatus.CLEAN,
   ignored: AntivirusStatus.IGNORED,
-  infected: AntivirusStatus.INFECTED,
+  rejected: AntivirusStatus.REJECTED,
   error: AntivirusStatus.ERROR,
-  unscannable: AntivirusStatus.ERROR,
 };
 
 @Injectable()
@@ -37,8 +36,9 @@ export class DepotAntivirusRepository implements DepotAntivirusGateway {
     attempt: AntivirusAttempt,
     onAccepted: OnAntivirusAccepted,
   ) {
-    // Validate custom adapters too: incomplete evidence must not authorize processing.
-    const verdict = !result || result.verdict === 'ignored' ? result : antivirusScanResponseSchema.parse(result);
+    if (result && result.verdict !== 'ignored') {
+      antivirusScanResponseSchema.parse(result);
+    }
     return this.dataSource.transaction(async (manager) => {
       const depot = await manager.findOne(DepotEntity, { where: { id: depotId }, lock: { mode: 'pessimistic_write' } });
       if (!depot || !isAwaitingAntivirus(depot, filePath)) {
@@ -47,21 +47,21 @@ export class DepotAntivirusRepository implements DepotAntivirusGateway {
 
       // The parent lock serializes even the first verdict, before an analysis row exists.
       const previous = await manager.findOne(AntivirusAnalysisEntity, { where: { depotId } });
-      const next = this.nextVerdict(previous, verdict, filePath);
+      const next = this.nextVerdict(previous, result, filePath);
       if (next) {
         const analysis = previous ?? Object.assign(new AntivirusAnalysisEntity(), { depotId });
-        const scan = next.verdict === 'ignored' ? undefined : next;
+        const retryable = next.verdict === 'error' && next.retryable;
         Object.assign(analysis, {
           filePath,
           status: verdictStatus[next.verdict],
-          scannedAt: scan?.scannedAt ? new Date(scan.scannedAt) : null,
-          sha256: scan?.sha256 ?? null,
-          engineVersion: scan?.engineVersion ?? null,
-          signatureVersion: scan?.signatureVersion ?? null,
-          signatureUpdatedAt: scan?.signatureUpdatedAt ? new Date(scan.signatureUpdatedAt) : null,
-          detection: scan?.verdict === 'infected' ? (scan.detection ?? null) : null,
-          errorCode: scan?.errorCode ?? null,
-          retryable: scan?.retryable ?? false,
+          scannedAt: next.verdict === 'ignored' ? null : new Date(),
+          sha256: null,
+          engineVersion: null,
+          signatureVersion: null,
+          signatureUpdatedAt: null,
+          detection: null,
+          errorCode: null,
+          retryable,
         });
         await manager.save(analysis);
 
@@ -71,14 +71,16 @@ export class DepotAntivirusRepository implements DepotAntivirusGateway {
           });
           return;
         }
-        if (scan?.retryable && attempt === 'retry') {
-          return scan.errorCode;
+        if (retryable && attempt === 'retry') {
+          return 'ANTIVIRUS_RETRY' as const;
         }
       }
 
       const status = next ? verdictStatus[next.verdict] : previous?.status;
       if (status === AntivirusStatus.INFECTED) {
         depot.error = DepotError.ANTIVIRUS_INFECTED;
+      } else if (status === AntivirusStatus.REJECTED) {
+        depot.error = DepotError.ANTIVIRUS_REJECTED;
       } else if (status === AntivirusStatus.ERROR) {
         depot.error =
           next && 'retryable' in next && next.retryable
@@ -98,21 +100,17 @@ export class DepotAntivirusRepository implements DepotAntivirusGateway {
     result: AntivirusCompletionResult | undefined,
     filePath: string,
   ): AntivirusCompletionResult | undefined {
-    if (previous?.status === AntivirusStatus.INFECTED) {
+    if (previous?.status === AntivirusStatus.INFECTED || previous?.status === AntivirusStatus.REJECTED) {
       return;
     }
-    if (result?.verdict === 'infected') {
+    if (result?.verdict === 'rejected') {
       return result;
     }
     if (previous && isAntivirusAccepted(previous.status)) {
       // An accepted verdict already published its job. A late failure cannot undo it
       // unless it reveals a change to the object we accepted.
-      const sha256 = result && 'sha256' in result ? result.sha256 : null;
       if (previous.filePath !== filePath) {
-        return { verdict: 'error', retryable: false, errorCode: 'SCANNER_OBJECT_CHANGED', sha256 };
-      }
-      if (previous.status === AntivirusStatus.CLEAN && sha256 && previous.sha256 !== sha256) {
-        return { verdict: 'error', retryable: false, errorCode: 'SCANNER_DIGEST_CHANGED', sha256 };
+        return { verdict: 'error', retryable: false };
       }
       return;
     }

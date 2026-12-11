@@ -89,10 +89,9 @@ import { LoggerService } from '@shared/logger/logger.service';
 import { loggerValueMock } from '@shared/logger/logger.mock';
 import { ControleEntity } from '@dossier/controle/controle.entity';
 import { uploadTestDepot } from '../depotUpload.helper';
-import { AntivirusGateway, scanFailure } from '@infra/antivirus/antivirus.gateway';
+import { AntivirusGateway } from '@infra/antivirus/antivirus.gateway';
 import { MockAntivirusGateway } from '@infra/antivirus/antivirus.mock';
 import { AntivirusProcessorService } from '@worker/antivirus/antivirusProcessor.service';
-import { cleanScan } from '../fixtures/antivirus';
 import { AntivirusAnalysisEntity } from '@dossier/depot/antivirusAnalysis.entity';
 
 /**
@@ -330,12 +329,10 @@ describe('Dossier E2E - Real Queue Processing', () => {
       });
     }, 15000);
 
-    it('persists infection and rejects without publishing a parser job or buffering the file', async () => {
+    it('persists a scan rejection and rejects without publishing a parser job or buffering the file', async () => {
       const scanner = app.get<AntivirusGateway>(AntivirusGateway);
       const scanSpy = jest.spyOn(scanner, 'scanStream').mockResolvedValue({
-        ...cleanScan(Buffer.from(validXmlWithRights)),
-        verdict: 'infected',
-        detection: 'Eicar-Test-Signature',
+        verdict: 'rejected',
       });
       const downloadSpy = jest.spyOn(s3Mock, 'download');
       try {
@@ -346,7 +343,7 @@ describe('Dossier E2E - Real Queue Processing', () => {
         });
         expect(await findDepotOrFail(depotId)).toMatchObject({
           status: DepotStatus.REJETE,
-          error: DepotError.ANTIVIRUS_INFECTED,
+          error: DepotError.ANTIVIRUS_REJECTED,
         });
         expect(await getJobsForDepot(dataSource, QueueName.process_file, depotId)).toHaveLength(0);
         expect(downloadSpy).not.toHaveBeenCalled();
@@ -386,7 +383,7 @@ describe('Dossier E2E - Real Queue Processing', () => {
         spy.mockRestore();
       }
       const scanner = app.get<AntivirusGateway>(AntivirusGateway);
-      const scanSpy = jest.spyOn(scanner, 'scanStream').mockResolvedValueOnce(scanFailure('BUSY', true));
+      const scanSpy = jest.spyOn(scanner, 'scanStream').mockResolvedValueOnce({ verdict: 'error', retryable: true });
       try {
         await queue.send(QueueName.antivirus_scan, job, { retryLimit: 1, retryDelay: 0, retryBackoff: false });
         await waitForJobCompletion(dataSource, QueueName.antivirus_scan, depot.id, {

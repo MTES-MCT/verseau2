@@ -8,9 +8,9 @@ flowchart TD
 
         Finish -->|No change needed| Done
         Finish -->|New clean or ignored verdict| Accepted["Repository saves the verdict;<br/>AntivirusProcessorService enqueues process_file<br/>in the same transaction"]
-        Finish -->|Infected or non-retryable error| Rejected["Persist the outcome and reject the dépôt"]
+        Finish -->|Rejected or non-retryable error| Rejected["Persist the outcome and reject the dépôt"]
         Finish -->|Retryable scan error| Last{"Is this the last attempt?"}
-        Last -->|No| Raise["Commit the error evidence, then throw its error code"]
+        Last -->|No| Raise["Commit the error evidence, then throw ANTIVIRUS_RETRY"]
         Last -->|Yes| Exhausted["Commit the error evidence and reject the dépôt with<br/>ANTIVIRUS_RETRY_EXHAUSTED"]
         Accepted --> Done
         Rejected --> Done

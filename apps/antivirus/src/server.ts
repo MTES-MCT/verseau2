@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Config } from './config.ts';
-import { CLAMD_MAX_SCAN_TIME_MS, failureResult, ScanFailure, type EngineMetadata, type ScanResult } from './contract.ts';
+import { CLAMD_MAX_SCAN_TIME_MS, ScanFailure, type EngineMetadata, type ScanResult } from './contract.ts';
 import { inspectEngine, scanStream, type ScanProgress } from './clamd.ts';
 
 function json(response: ServerResponse, status: number, body: unknown): void {
@@ -11,7 +11,6 @@ function json(response: ServerResponse, status: number, body: unknown): void {
   response.writeHead(status, {
     'Content-Type': 'application/json', 'Cache-Control': 'no-store',
     'Connection': 'close', 'X-Content-Type-Options': 'nosniff',
-    ...(status === 503 && (body as ScanResult).errorCode === 'BUSY' ? { 'Retry-After': '1' } : {}),
   });
   response.end(JSON.stringify(body));
 }
@@ -83,7 +82,6 @@ export function createScannerServer(config: Config, log: (metric: Metric) => voi
     }
     const logMetadata = readScanLogMetadata(request);
     if (busy || performance.now() < cooldownUntil) {
-      log({ event: 'scan', verdict: 'error', errorCode: 'BUSY', durationMs: 0, ...logMetadata });
       throw new ScanFailure('BUSY');
     }
     busy = true;
@@ -96,26 +94,26 @@ export function createScannerServer(config: Config, log: (metric: Metric) => voi
       }
     };
     response.once('close', disconnect);
-    let metadata: EngineMetadata | undefined;
-    const progress: ScanProgress = { sha256: null };
-    let result: ScanResult;
-    let status = 200;
+    const progress: ScanProgress = {};
     try {
-      metadata = await inspectEngine(config.socketPath, config.signatureMaxAgeMs, controller.signal);
+      const metadata = await inspectEngine(config.socketPath, config.signatureMaxAgeMs, controller.signal);
       if (request.headers.expect?.toLowerCase() === '100-continue') {
         response.writeContinue();
       }
-      const { sha256, ...verdict } = await scanStream(request, config.socketPath, controller.signal, progress);
+      const verdict = await scanStream(request, config.socketPath, controller.signal, progress);
       const after = await inspectEngine(config.socketPath, config.signatureMaxAgeMs, controller.signal);
       if (JSON.stringify(after) !== JSON.stringify(metadata)) {
         throw new ScanFailure('ENGINE_CHANGED');
       }
-      result = { ...verdict, ...metadata, sha256, scannedAt: new Date().toISOString(), retryable: false };
+      log({ event: 'scan', verdict, ...(verdict === 'rejected' && { errorCode: 'MALWARE_DETECTED' }),
+        durationMs: Math.round(performance.now() - started), ...logMetadata });
+      json(response, 200, { verdict });
     } catch (error) {
       const failure = controller.signal.aborted ? new ScanFailure('SCAN_TIMEOUT') :
         error instanceof ScanFailure ? error : new ScanFailure('INTERNAL_ERROR');
-      status = failure.status;
-      result = failureResult(failure, metadata, progress.sha256);
+      log({ event: 'scan', verdict: failure.verdict, errorCode: failure.errorCode,
+        durationMs: Math.round(performance.now() - started), ...logMetadata });
+      json(response, failure.status, { verdict: failure.verdict });
     } finally {
       clearTimeout(timer);
       response.off('close', disconnect);
@@ -127,14 +125,18 @@ export function createScannerServer(config: Config, log: (metric: Metric) => voi
       }
       busy = false;
     }
-    log({ event: 'scan', verdict: result.verdict, ...(result.errorCode ? { errorCode: result.errorCode } : {}),
-      durationMs: Math.round(performance.now() - started), ...logMetadata });
-    json(response, status, result);
   };
   const respond = (request: IncomingMessage, response: ServerResponse) => {
     void handle(request, response).catch(error => {
       const failure = error instanceof ScanFailure ? error : new ScanFailure('INTERNAL_ERROR');
-      json(response, failure.status, failureResult(failure));
+      if (failure.errorCode === 'BUSY') {
+        response.setHeader('Retry-After', '1');
+      }
+      if (request.url === '/scan') {
+        log({ event: 'scan', verdict: failure.verdict, errorCode: failure.errorCode, durationMs: 0,
+          ...(failure.errorCode === 'UNAUTHORIZED' ? {} : readScanLogMetadata(request)) });
+      }
+      json(response, failure.status, { verdict: failure.verdict });
     });
   };
   const server = createServer({ maxHeaderSize: 8192, requestTimeout: config.scanTimeoutMs + 1000,

@@ -1,5 +1,4 @@
 import { createConnection, type Socket } from 'node:net';
-import { createHash } from 'node:crypto';
 import { on } from 'node:events';
 import type { IncomingMessage } from 'node:http';
 import { MAX_BYTES, ScanFailure, type EngineMetadata } from './contract.ts';
@@ -78,9 +77,9 @@ export async function inspectEngine(path: string, maxAgeMs: number, signal: Abor
   return parseVersion(await command(path, 'VERSION', signal), maxAgeMs);
 }
 
-export function parseVerdict(response: string): { verdict: 'clean' | 'infected'; detection?: string } {
+export function parseVerdict(response: string): 'clean' | 'rejected' {
   if (response === 'stream: OK') {
-    return { verdict: 'clean' };
+    return 'clean';
   }
   const found = /^stream: ([A-Za-z0-9_.:-]{1,240}) FOUND$/.exec(response);
   if (found) {
@@ -91,7 +90,7 @@ export function parseVerdict(response: string): { verdict: 'clean' | 'infected';
     if (/^Heuristics\.Encrypted(?:[.:]|$)/.test(detection)) {
       throw new ScanFailure('ENCRYPTED_CONTENT');
     }
-    return { verdict: 'infected', detection };
+    return 'rejected';
   }
   if (/^(?:INSTREAM size limit exceeded\.|stream: .*?(?:limit exceeded|timed out|Time limit).*?)(?: ERROR)?$/i.test(response)) {
     throw new ScanFailure('SCAN_LIMIT_EXCEEDED');
@@ -103,7 +102,6 @@ export function parseVerdict(response: string): { verdict: 'clean' | 'infected';
 }
 
 export interface ScanProgress {
-  sha256: string | null;
   submittedAt?: number;
 }
 
@@ -115,7 +113,6 @@ async function upload(
     throw new ScanFailure('TRUNCATED_REQUEST');
   }
 
-  const hash = createHash('sha256');
   const length = Buffer.alloc(4);
   let bytes = 0;
   // Keep the HTTP socket open for an error response when the daemon fails,
@@ -128,7 +125,6 @@ async function upload(
       if (bytes > MAX_BYTES) {
         throw new ScanFailure('PAYLOAD_TOO_LARGE');
       }
-      hash.update(chunk);
       length.writeUInt32BE(chunk.length);
       await write(socket, length);
       await write(socket, chunk);
@@ -150,7 +146,6 @@ async function upload(
   // Once the zero marker is handed to the socket, clamd may be scanning
   // even if the write callback or the subsequent read fails.
   const terminator = write(socket, Buffer.alloc(4));
-  progress.sha256 = hash.digest('hex');
   progress.submittedAt = performance.now();
   await terminator;
 }
@@ -162,14 +157,14 @@ export async function scanStream(
   try {
     return await exchange(path, signal, async (socket, reply) => {
       const verdict = reply.then(response => {
-        const { sha256 } = progress;
+        const submitted = progress.submittedAt !== undefined;
         progress.submittedAt = undefined;
         const result = parseVerdict(response);
-        if (sha256 === null) {
+        if (!submitted) {
           // Even an early OK cannot certify a body we have not fully sent.
           throw new ScanFailure('CLAMD_PROTOCOL');
         }
-        return { ...result, sha256 };
+        return result;
       });
       const uploadSignal = AbortSignal.any([signal, stopUpload.signal]);
       const [result] = await Promise.all([verdict, upload(request, socket, uploadSignal, progress)]);

@@ -16,6 +16,7 @@ export const getDepotStatus = {
   params: z.object({ id: z.string().min(1) }),
   response: DepotDtoSchema.pick({ status: true, antivirusTechnicalFailure: true }).extend({
     antivirusThreatDetected: z.boolean().optional(),
+    antivirusRejected: z.boolean().optional(),
   }),
 } as const satisfies RouteDefinition;
 

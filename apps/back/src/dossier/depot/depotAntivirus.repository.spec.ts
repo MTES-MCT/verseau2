@@ -1,8 +1,7 @@
 /* eslint-disable @typescript-eslint/unbound-method */
 import { createMock } from '@golevelup/ts-jest';
 import { DataSource, EntityManager } from 'typeorm';
-import { AntivirusStatus, DepotStatus, DepotStep, type AntivirusScanResponse } from '@lib/dossier';
-import { cleanScan } from '../../../test/fixtures/antivirus';
+import { AntivirusStatus, DepotStatus, DepotStep } from '@lib/dossier';
 import { DepotEntity } from './depot.entity';
 import { AntivirusAnalysisEntity } from './antivirusAnalysis.entity';
 import { DepotAntivirusRepository } from './depotAntivirus.repository';
@@ -14,10 +13,10 @@ describe('DepotAntivirusRepository', () => {
   const filePath = 'processing/frozen.xml';
   const depotId = 'dep_test';
   const job = { depotId, filePath, utilisateur: { id: 'u1', nom: 'N', prenom: 'P' } };
-  const clean = cleanScan(Buffer.from('<root/>'));
-  const infected: AntivirusScanResponse = { ...clean, verdict: 'infected', detection: 'Win.Test.EICAR_HDB-1' };
-  const transient = { verdict: 'error', errorCode: 'CLAMD_UNAVAILABLE', retryable: true } as const;
-  const limited = { verdict: 'unscannable', errorCode: 'SCAN_LIMIT_EXCEEDED', retryable: false } as const;
+  const clean = { verdict: 'clean' } as const;
+  const rejected = { verdict: 'rejected' } as const;
+  const transient = { verdict: 'error', retryable: true } as const;
+  const permanent = { verdict: 'error', retryable: false } as const;
   let manager: ReturnType<typeof createMock<EntityManager>>;
   let dataSource: ReturnType<typeof createMock<DataSource>>;
   let repository: DepotAntivirusRepository;
@@ -79,11 +78,11 @@ describe('DepotAntivirusRepository', () => {
         depotId,
         filePath,
         status: 'clean',
-        sha256: clean.sha256,
-        scannedAt: new Date(clean.scannedAt),
-        engineVersion: clean.engineVersion,
-        signatureVersion: clean.signatureVersion,
-        signatureUpdatedAt: new Date(clean.signatureUpdatedAt),
+        sha256: null,
+        scannedAt: expect.any(Date) as unknown,
+        engineVersion: null,
+        signatureVersion: null,
+        signatureUpdatedAt: null,
         detection: null,
         errorCode: null,
         retryable: false,
@@ -123,8 +122,8 @@ describe('DepotAntivirusRepository', () => {
   });
 
   it('updates the same analysis from temporary failure to clean on retry', async () => {
-    await expect(repository.finishScan(job, transient, 'retry', onAccepted)).resolves.toBe(transient.errorCode);
-    expect(analysis).toMatchObject({ status: 'error', errorCode: transient.errorCode, retryable: true });
+    await expect(repository.finishScan(job, transient, 'retry', onAccepted)).resolves.toBe('ANTIVIRUS_RETRY');
+    expect(analysis).toMatchObject({ status: 'error', errorCode: null, retryable: true });
     expect(depot.status).toBe(DepotStatus.EN_COURS_DE_TRAITEMENT);
     expect(onAccepted).not.toHaveBeenCalled();
     const previous = analysis;
@@ -135,12 +134,12 @@ describe('DepotAntivirusRepository', () => {
   });
 
   it.each([
-    [infected, 'retry', DepotError.ANTIVIRUS_INFECTED],
-    [limited, 'retry', DepotError.ANTIVIRUS_TECHNICAL_FAILURE],
+    [rejected, 'retry', DepotError.ANTIVIRUS_REJECTED],
+    [permanent, 'retry', DepotError.ANTIVIRUS_TECHNICAL_FAILURE],
     [transient, 'last', DepotError.ANTIVIRUS_RETRY_EXHAUSTED],
   ] as const)('persists %j and rejects with %s/%s in the same transaction', async (result, attempt, error) => {
     await expect(repository.finishScan(job, result, attempt, onAccepted)).resolves.toBeUndefined();
-    expect(analysis).toMatchObject({ status: result.verdict === 'infected' ? 'infected' : 'error' });
+    expect(analysis).toMatchObject({ status: result.verdict });
     expect(depot).toMatchObject({
       status: DepotStatus.REJETE,
       step: DepotStep.CONTROLE_FAILED,
@@ -155,12 +154,12 @@ describe('DepotAntivirusRepository', () => {
   });
 
   it.each([{ verdict: 'ignored' }, clean] as const)(
-    'rejects a late infection after a %s verdict while still pending',
+    'applies a late rejection after a %s verdict while still pending',
     async (result) => {
       await repository.finishScan(job, result, 'retry', onAccepted);
-      await repository.finishScan(job, infected, 'retry', onAccepted);
-      expect(analysis).toMatchObject({ status: 'infected', detection: infected.detection });
-      expect(depot.error).toBe(DepotError.ANTIVIRUS_INFECTED);
+      await repository.finishScan(job, rejected, 'retry', onAccepted);
+      expect(analysis).toMatchObject({ status: 'rejected', detection: null });
+      expect(depot.error).toBe(DepotError.ANTIVIRUS_REJECTED);
       expect(onAccepted).toHaveBeenCalledTimes(1);
     },
   );
@@ -173,14 +172,10 @@ describe('DepotAntivirusRepository', () => {
     expect(onAccepted).not.toHaveBeenCalled();
   });
 
-  it('refuses a stale job and invalidates clean evidence bound to a different object or digest', async () => {
+  it('refuses a stale job', async () => {
     await repository.finishScan({ ...job, filePath: 'stale.xml' }, clean, 'retry', onAccepted);
     expect(manager.save).not.toHaveBeenCalled();
-    await repository.finishScan(job, clean, 'retry', onAccepted);
-    await repository.finishScan(job, { ...clean, sha256: 'b'.repeat(64) }, 'retry', onAccepted);
-    expect(analysis).toMatchObject({ status: 'error', errorCode: 'SCANNER_DIGEST_CHANGED', retryable: false });
-    expect(depot.error).toBe(DepotError.ANTIVIRUS_TECHNICAL_FAILURE);
-    expect(onAccepted).toHaveBeenCalledTimes(1);
+    expect(onAccepted).not.toHaveBeenCalled();
   });
 
   it('invalidates clean evidence that was saved against an older processing key', async () => {
@@ -190,7 +185,7 @@ describe('DepotAntivirusRepository', () => {
       status: AntivirusStatus.CLEAN,
     });
     await repository.finishScan(job, undefined, 'last', onAccepted);
-    expect(analysis).toMatchObject({ status: 'error', errorCode: 'SCANNER_OBJECT_CHANGED', retryable: false });
+    expect(analysis).toMatchObject({ status: 'error', errorCode: null, retryable: false });
     expect(onAccepted).not.toHaveBeenCalled();
   });
 
@@ -203,10 +198,8 @@ describe('DepotAntivirusRepository', () => {
     expect(onAccepted).not.toHaveBeenCalled();
   });
 
-  it('rejects incomplete success before attempting persistence', async () => {
-    await expect(
-      repository.finishScan(job, { verdict: 'clean' } as AntivirusScanResponse, 'last', onAccepted),
-    ).rejects.toThrow();
+  it('rejects unknown verdicts before attempting persistence', async () => {
+    await expect(repository.finishScan(job, {} as AntivirusCompletionResult, 'last', onAccepted)).rejects.toThrow();
     expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 

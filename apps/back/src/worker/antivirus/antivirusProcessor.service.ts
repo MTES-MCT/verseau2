@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Readable } from 'node:stream';
-import { AntivirusStatus, isAntivirusAccepted, type AntivirusScanResponse } from '@lib/dossier';
+import { AntivirusStatus, isAntivirusAccepted } from '@lib/dossier';
 import {
   DepotAntivirusGateway,
   isAwaitingAntivirus,
@@ -10,7 +10,7 @@ import {
 } from '@dossier/depot/depotAntivirus.gateway';
 import { DepotGateway } from '@dossier/depot/depot.gateway';
 import type { FichierDeDepot } from '@dossier/depot/file/file';
-import { AntivirusGateway, scanFailure, type ScanLogMetadata } from '@infra/antivirus/antivirus.gateway';
+import { AntivirusGateway, type AntivirusScanOutcome, type ScanLogMetadata } from '@infra/antivirus/antivirus.gateway';
 import { isAntivirusBypassed, resolveAntivirusTimeoutMs } from '@infra/antivirus/antivirus.config';
 import { S3 } from '@infra/s3/s3';
 import { QueueGateway, QueueName, type Queue } from '@queue/queue';
@@ -48,7 +48,7 @@ export class AntivirusProcessorService implements AsyncTask<AntivirusScanJob> {
 
       let result: AntivirusCompletionResult | undefined;
       // Reconcile legacy analyses that were saved separately from the dépôt state.
-      if (!accepted && analysis?.status !== AntivirusStatus.INFECTED) {
+      if (!accepted && analysis?.status !== AntivirusStatus.INFECTED && analysis?.status !== AntivirusStatus.REJECTED) {
         if (isAntivirusBypassed(this.config)) {
           result = { verdict: 'ignored' };
         } else if (analysis?.status !== AntivirusStatus.ERROR || analysis.retryable !== false) {
@@ -62,7 +62,7 @@ export class AntivirusProcessorService implements AsyncTask<AntivirusScanJob> {
     } catch {
       if (isFinalAttempt) {
         try {
-          await this.finishScan(job, scanFailure('ANTIVIRUS_RETRY', true), 'last');
+          await this.finishScan(job, { verdict: 'error', retryable: true }, 'last');
         } catch {
           // Persistence may still be unavailable. Keep its raw exception out of the queue.
         }
@@ -83,7 +83,7 @@ export class AntivirusProcessorService implements AsyncTask<AntivirusScanJob> {
     });
   }
 
-  private async scanFile(filePath: string, logMetadata: ScanLogMetadata): Promise<AntivirusScanResponse> {
+  private async scanFile(filePath: string, logMetadata: ScanLogMetadata): Promise<AntivirusScanOutcome> {
     const deadline = AbortSignal.timeout(
       resolveAntivirusTimeoutMs(this.config.get<string | number>('ANTIVIRUS_TIMEOUT_MS')),
     );
@@ -97,7 +97,7 @@ export class AntivirusProcessorService implements AsyncTask<AntivirusScanJob> {
       return result;
     } catch (error: unknown) {
       if (deadline.aborted) {
-        return scanFailure('SCANNER_TIMEOUT', true);
+        return { verdict: 'error', retryable: true };
       }
       throw error;
     } finally {

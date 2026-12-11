@@ -52,6 +52,8 @@ export function ControlePage() {
       "Le dépôt a été rejeté car le contrôle antivirus n'a pas pu être effectué. Veuillez réessayer ultérieurement.";
   } else if (depot?.antivirusThreatDetected) {
     rejectionMessage = 'Le dépôt a été rejeté car le contrôle antivirus a détecté une menace dans le fichier.';
+  } else if (depot?.antivirusRejected) {
+    rejectionMessage = 'Le fichier a été refusé par le contrôle antivirus.';
   }
 
   const [activeFilters, setActiveFilters] = useState<ControleFilterSet>(() => new Set(defaultActiveControleFilters));

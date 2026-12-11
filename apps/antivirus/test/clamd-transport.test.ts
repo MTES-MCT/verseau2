@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rename, rm, unlink } from 'node:fs/promises';
 import { request } from 'node:http';
@@ -114,19 +113,15 @@ function engineReply(received: Buffer): string | undefined {
   }
 }
 
-async function expectFailure(response: Response, status: number, code: string, retryable: boolean, sha256: string | null = null) {
-  const body = await response.json();
+async function expectFailure(response: Response, status: number) {
   assert.equal(response.status, status);
-  assert.equal(body.verdict, 'error');
-  assert.equal(body.errorCode, code);
-  assert.equal(body.retryable, retryable);
-  assert.equal(body.sha256, sha256);
+  assert.deepEqual(await response.json(), { verdict: 'error' });
 }
 
 test('readiness and scan report retryable unavailability for missing and refused Unix sockets', async t => {
   const { ready, scan, socketPath } = await startScanner(t);
-  await expectFailure(await ready(), 503, 'CLAMD_UNAVAILABLE', true);
-  await expectFailure(await scan(), 503, 'CLAMD_UNAVAILABLE', true);
+  await expectFailure(await ready(), 503);
+  await expectFailure(await scan(), 503);
 
   const daemon = await startDaemon(socketPath, engineReply);
 
@@ -141,9 +136,9 @@ test('readiness and scan report retryable unavailability for missing and refused
     await once(daemon.close(), 'close');
   }
   await rename(movedPath, socketPath);
-  await expectFailure(await ready(), 503, 'CLAMD_UNAVAILABLE', true);
-  await expectFailure(await scan(), 503, 'CLAMD_UNAVAILABLE', true);
-  await expectFailure(await scan('text/plain'), 415, 'UNSUPPORTED_MEDIA_TYPE', false);
+  await expectFailure(await ready(), 503);
+  await expectFailure(await scan(), 503);
+  await expectFailure(await scan('text/plain'), 415);
 
   await unlink(socketPath);
   const restartedDaemon = await startDaemon(socketPath, engineReply);
@@ -157,16 +152,16 @@ test('a malformed clamd reply remains a non-retryable protocol error', async t =
   const { ready, scan, socketPath } = await startScanner(t);
   const daemon = await startDaemon(socketPath, () => 'PONG');
   t.after(() => once(daemon.close(), 'close'));
-  await expectFailure(await ready(), 503, 'CLAMD_PROTOCOL', false);
-  await expectFailure(await scan(), 503, 'CLAMD_PROTOCOL', false);
+  await expectFailure(await ready(), 500);
+  await expectFailure(await scan(), 500);
 });
 
-test('readiness probe timeouts and scan timeouts retain their respective error codes', async t => {
+test('readiness and scan timeouts return their respective HTTP statuses', async t => {
   const { ready, scan, socketPath } = await startScanner(t);
   const daemon = await startDaemon(socketPath, () => undefined);
   t.after(() => once(daemon.close(), 'close'));
-  await expectFailure(await ready(), 503, 'CLAMD_UNAVAILABLE', true);
-  await expectFailure(await scan(), 504, 'SCAN_TIMEOUT', true);
+  await expectFailure(await ready(), 503);
+  await expectFailure(await scan(), 504);
 });
 
 test('closing active HTTP connections also closes the clamd scan socket', { timeout: 3000 }, async t => {
@@ -193,17 +188,19 @@ test('closing active HTTP connections also closes the clamd scan socket', { time
   await Promise.all([closed, shutdown, rejected]);
 });
 
-for (const { name, reply, status, code, retryable } of [
-  { name: 'zero-byte EOF', reply: '', status: 503, code: 'CLAMD_UNAVAILABLE', retryable: true },
-  { name: 'early OK', reply: 'stream: OK\0', status: 503, code: 'CLAMD_PROTOCOL', retryable: false },
-  { name: 'timeout', reply: undefined, status: 504, code: 'SCAN_TIMEOUT', retryable: true },
+for (const { name, reply, status, code } of [
+  { name: 'zero-byte EOF', reply: '', status: 503, code: 'CLAMD_UNAVAILABLE' },
+  { name: 'early OK', reply: 'stream: OK\0', status: 500, code: 'CLAMD_PROTOCOL' },
+  { name: 'timeout', reply: undefined, status: 504, code: 'SCAN_TIMEOUT' },
 ]) {
-  test(`${name} during an incomplete upload has no hash or cooldown`, async t => {
-    const { scanPartial, socketPath } = await startScanner(t);
+  test(`${name} during an incomplete upload fails closed without a cooldown`, async t => {
+    const { scanPartial, socketPath, metrics } = await startScanner(t);
     const daemon = await startDaemon(socketPath, received => received.equals(streamChunk) ? reply : engineReply(received));
     t.after(() => once(daemon.close(), 'close'));
-    await expectFailure(await scanPartial(), status, code, retryable);
-    await expectFailure(await scanPartial(), status, code, retryable);
+    await expectFailure(await scanPartial(), status);
+    assert.equal(metrics.at(-1)?.errorCode, code);
+    await expectFailure(await scanPartial(), status);
+    assert.equal(metrics.at(-1)?.errorCode, code);
   });
 }
 
@@ -218,16 +215,31 @@ test('a signature reload during a complete scan never certifies it as clean', as
     return engineReply(received)?.replace('/12345/', `/${version}/`);
   });
   t.after(() => once(daemon.close(), 'close'));
-  const sha256 = createHash('sha256').update(scanBody).digest('hex');
-  await expectFailure(await scan(), 503, 'ENGINE_CHANGED', true, sha256);
+
+  await expectFailure(await scan(), 503);
 
   const recovered = await scan();
   assert.equal(recovered.status, 200);
   const result = await recovered.json();
-  assert.equal(result.verdict, 'clean');
-  assert.equal(result.sha256, sha256);
-  assert.equal(result.signatureVersion, '12346');
+  assert.deepEqual(result, { verdict: 'clean' });
 });
+
+for (const [label, code] of [
+  ['Test.Signature', 'MALWARE_DETECTED'],
+  ['Heuristics.Encrypted.Zip', 'ENCRYPTED_CONTENT'],
+  ['Heuristics.Limits.Exceeded.MaxFiles', 'SCAN_LIMIT_EXCEEDED'],
+]) {
+  test(`logs ${code} locally and returns only rejected`, async t => {
+    const { scan, socketPath, metrics } = await startScanner(t);
+    const daemon = await startDaemon(socketPath, received =>
+      received.equals(streamWithTerminator) ? `stream: ${label} FOUND\0` : engineReply(received));
+    t.after(() => once(daemon.close(), 'close'));
+    const response = await scan();
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { verdict: 'rejected' });
+    assert.equal(metrics[0]?.errorCode, code);
+  });
+}
 
 test('scan metrics include only validated metadata from authenticated requests', async t => {
   const { scan, socketPath, metrics } = await startScanner(t);
@@ -237,13 +249,13 @@ test('scan metrics include only validated metadata from authenticated requests',
     'X-Scan-Filename': Buffer.from(fileName).toString('base64url'),
     'X-Correlation-Id': correlationId,
   };
-  await expectFailure(await scan(undefined, { ...headers, Authorization: 'Bearer invalid' }), 401, 'UNAUTHORIZED', false);
-  assert.deepEqual(metrics, []);
+  await expectFailure(await scan(undefined, { ...headers, Authorization: 'Bearer invalid' }), 401);
+  assert.deepEqual(metrics.shift(), { event: 'scan', verdict: 'error', errorCode: 'UNAUTHORIZED', durationMs: 0 });
 
   await expectFailure(await scan(undefined, {
     'X-Scan-Filename': Buffer.from('fake\nlog.xml').toString('base64url'),
     'X-Correlation-Id': 'invalid, duplicate',
-  }), 503, 'CLAMD_UNAVAILABLE', true);
+  }), 503);
   assert.deepEqual(Object.keys(metrics[0]!).sort(), ['durationMs', 'errorCode', 'event', 'verdict']);
 
   const daemon = await startDaemon(socketPath, received =>
@@ -256,22 +268,23 @@ test('scan metrics include only validated metadata from authenticated requests',
     fileName, correlationId });
 });
 
-for (const { name, reply, status, code, retryable } of [
-  { name: 'zero-byte EOF', reply: '', status: 503, code: 'CLAMD_UNAVAILABLE', retryable: true },
-  { name: 'partial reply', reply: 'stream: OK', status: 503, code: 'CLAMD_PROTOCOL', retryable: false },
-  { name: 'multiple frames', reply: 'stream: OK\0stream: OK\0', status: 503, code: 'CLAMD_PROTOCOL', retryable: false },
-  { name: 'timeout', reply: undefined, status: 504, code: 'SCAN_TIMEOUT', retryable: true },
+for (const { name, reply, status, code } of [
+  { name: 'zero-byte EOF', reply: '', status: 503, code: 'CLAMD_UNAVAILABLE' },
+  { name: 'partial reply', reply: 'stream: OK', status: 500, code: 'CLAMD_PROTOCOL' },
+  { name: 'multiple frames', reply: 'stream: OK\0stream: OK\0', status: 500, code: 'CLAMD_PROTOCOL' },
+  { name: 'timeout', reply: undefined, status: 504, code: 'SCAN_TIMEOUT' },
 ]) {
   test(`${name} after submission preserves the error classification and cooldown`, async t => {
     const { ready, scan, socketPath, metrics } = await startScanner(t);
     const daemon = await startDaemon(socketPath, received =>
       received.equals(streamWithTerminator) ? reply : engineReply(received));
     t.after(() => once(daemon.close(), 'close'));
-    const sha256 = createHash('sha256').update(scanBody).digest('hex');
-    await expectFailure(await scan(), status, code, retryable, sha256);
+
+    await expectFailure(await scan(), status);
+    assert.equal(metrics[0]?.errorCode, code);
     const busy = await scan(undefined, { 'X-Correlation-Id': 'next-scanner-attempt' });
     assert.equal(busy.headers.get('retry-after'), '1');
-    await expectFailure(busy, 503, 'BUSY', true);
+    await expectFailure(busy, 503);
     assert.deepEqual(metrics[1], { event: 'scan', verdict: 'error', errorCode: 'BUSY', durationMs: 0,
       correlationId: 'next-scanner-attempt' });
     const readiness = await ready();

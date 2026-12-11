@@ -7,10 +7,10 @@ import type { DepotModel } from '@dossier/depot/depot.model';
 import { DepotAntivirusGateway, type OnAntivirusAccepted } from '@dossier/depot/depotAntivirus.gateway';
 import { AntivirusStatus, DepotStatus, DepotStep } from '@lib/dossier';
 import { S3 } from '@infra/s3/s3';
-import { AntivirusGateway, scanFailure } from '@infra/antivirus/antivirus.gateway';
+import { AntivirusGateway } from '@infra/antivirus/antivirus.gateway';
 import { QueueName, type Queue } from '@queue/queue';
 import { AntivirusProcessorService } from './antivirusProcessor.service';
-import { cleanAnalysis, cleanScan } from '../../../test/fixtures/antivirus';
+import { cleanAnalysis } from '../../../test/fixtures/antivirus';
 
 describe('AntivirusProcessorService', () => {
   const job = { depotId: 'dep_1', filePath: 'depots/dep_1/file.xml', utilisateur: { id: 'u1', nom: 'N', prenom: 'P' } };
@@ -30,7 +30,7 @@ describe('AntivirusProcessorService', () => {
     const depots = createMock<DepotGateway>();
     depots.findDepotById.mockResolvedValue(depot);
     const scanner = createMock<AntivirusGateway>();
-    scanner.scanStream.mockResolvedValue(cleanScan(buffer));
+    scanner.scanStream.mockResolvedValue({ verdict: 'clean' } as const);
     const evidence = createMock<DepotAntivirusGateway>();
     evidence.finishScan.mockResolvedValue(undefined);
     const queue = createMock<Queue>();
@@ -55,7 +55,7 @@ describe('AntivirusProcessorService', () => {
   it('streams the frozen object under the same deadline and only finalizes after the scanner answers', async () => {
     const { service, scanner, evidence, queue, db, acceptScan, s3, source } = setup();
     const scanJob = { ...job, correlationId: '01abc2345' };
-    const result = cleanScan(buffer);
+    const result = { verdict: 'clean' } as const;
     let started!: () => void;
     const scanning = new Promise<void>((resolve) => {
       started = resolve;
@@ -139,10 +139,10 @@ describe('AntivirusProcessorService', () => {
 
   it('fails the queue attempt only when finalization commits a retry', async () => {
     const { service, scanner, evidence, queue } = setup();
-    const failure = scanFailure('BUSY', true);
+    const failure = { verdict: 'error', retryable: true } as const;
     scanner.scanStream.mockResolvedValue(failure);
-    evidence.finishScan.mockResolvedValueOnce('BUSY');
-    await expect(service.process(nonFinalJob)).rejects.toThrow('BUSY');
+    evidence.finishScan.mockResolvedValueOnce('ANTIVIRUS_RETRY');
+    await expect(service.process(nonFinalJob)).rejects.toThrow('ANTIVIRUS_RETRY');
     expect(evidence.finishScan).toHaveBeenCalledWith(job, failure, 'retry', acceptedCallback);
     await expect(service.process(nonFinalJob)).resolves.toBeUndefined(); // a concurrent accepted handoff
     expect(queue.send).not.toHaveBeenCalled();
@@ -150,7 +150,7 @@ describe('AntivirusProcessorService', () => {
 
   it.each([true, undefined])('finalizes without retry when isFinalAttempt is %s', async (isFinalAttempt) => {
     const { service, scanner, evidence } = setup();
-    const failure = scanFailure('BUSY', true);
+    const failure = { verdict: 'error', retryable: true } as const;
     scanner.scanStream.mockResolvedValue(failure);
     await service.process({ ...job, isFinalAttempt });
     expect(evidence.finishScan).toHaveBeenCalledWith(job, failure, 'last', acceptedCallback);
@@ -172,7 +172,7 @@ describe('AntivirusProcessorService', () => {
     await expect(service.process(job)).rejects.toThrow(/^ANTIVIRUS_RETRY$/);
     expect(evidence.finishScan).toHaveBeenCalledWith(
       job,
-      scanFailure('ANTIVIRUS_RETRY', true),
+      { verdict: 'error', retryable: true } as const,
       'last',
       acceptedCallback,
     );
@@ -195,12 +195,12 @@ describe('AntivirusProcessorService', () => {
     jest.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
     scanner.scanStream.mockImplementation(() => {
       controller.abort();
-      return Promise.resolve(cleanScan(buffer));
+      return Promise.resolve({ verdict: 'clean' } as const);
     });
     await service.process(nonFinalJob);
     expect(evidence.finishScan).toHaveBeenCalledWith(
       job,
-      scanFailure('SCANNER_TIMEOUT', true),
+      { verdict: 'error', retryable: true } as const,
       'retry',
       acceptedCallback,
     );
@@ -218,7 +218,7 @@ describe('AntivirusProcessorService', () => {
     await service.process(nonFinalJob);
     expect(evidence.finishScan).toHaveBeenCalledWith(
       job,
-      scanFailure('SCANNER_TIMEOUT', true),
+      { verdict: 'error', retryable: true } as const,
       'retry',
       acceptedCallback,
     );
@@ -238,7 +238,7 @@ describe('AntivirusProcessorService', () => {
     expect(scanner.scanStream).not.toHaveBeenCalled();
     expect(evidence.finishScan).toHaveBeenCalledWith(
       job,
-      scanFailure('SCANNER_TIMEOUT', true),
+      { verdict: 'error', retryable: true } as const,
       'retry',
       acceptedCallback,
     );
