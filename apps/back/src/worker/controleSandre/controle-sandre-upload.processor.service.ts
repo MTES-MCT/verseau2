@@ -14,8 +14,7 @@ const SANDRE_POLL_INTERVAL_SECONDS = Number(process.env.SANDRE_POLL_INTERVAL_SEC
 type ControleSandreUploadJob = {
   depotId: string;
   filePath: string;
-  retryCount?: number;
-  retryLimit?: number;
+  isFinalAttempt?: boolean;
 };
 
 @Injectable()
@@ -30,7 +29,7 @@ export class ControleSandreUploadProcessorService implements AsyncTask<ControleS
     this.logger.setContext(ControleSandreUploadProcessorService.name);
   }
 
-  async process({ depotId, filePath, retryCount = 0, retryLimit = 0 }: ControleSandreUploadJob): Promise<void> {
+  async process({ depotId, filePath, isFinalAttempt = true }: ControleSandreUploadJob): Promise<void> {
     await this.depotService.update(depotId, {
       status: DepotStatus.EN_COURS_DE_TRAITEMENT,
       step: DepotStep.PARSER_SANDRE_IN_PROGRESS,
@@ -60,11 +59,10 @@ export class ControleSandreUploadProcessorService implements AsyncTask<ControleS
     } catch (error: unknown) {
       this.logger.log(`Depot ${depotId} - SANDRE upload failed`, {
         errorMessage: error instanceof Error ? error.message : String(error),
-        retryCount,
-        retryLimit,
+        isFinalAttempt,
       });
 
-      if (retryCount >= retryLimit) {
+      if (isFinalAttempt) {
         // Technical error: reject the depot without rapport
         await this.depotService.update(depotId, {
           status: DepotStatus.REJETE,

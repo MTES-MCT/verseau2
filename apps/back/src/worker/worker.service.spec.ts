@@ -154,8 +154,8 @@ describe('WorkerService', () => {
     expect(logger[level]).toHaveBeenCalledTimes(1);
     expect(logger[level]).toHaveBeenCalledWith('Job processing started', context);
     expect(runWith).toHaveBeenCalledWith({ correlationId: 'cid_1', jobContext: context }, expect.any(Function));
-    if (queueName === QueueName.controle_sandre_upload) {
-      expect(process).toHaveBeenCalledWith({ ...job.data, retryCount: 1, retryLimit: 2 });
+    if (queueName === QueueName.controle_sandre_upload || queueName === QueueName.controle_metier) {
+      expect(process).toHaveBeenCalledWith({ ...job.data, isFinalAttempt: false });
     }
     if (queueName === QueueName.antivirus_scan) {
       expect(scan).toHaveBeenCalledWith(job.data, {

@@ -158,8 +158,64 @@ describe('ControleMetierProcessorService - sequential dispatch', () => {
     });
   });
 
+  describe('when the follow-up enqueue fails', () => {
+    it('rejects the depot with a technical error on the final attempt', async () => {
+      (mockDataSource.transaction as jest.Mock).mockImplementation((callback) =>
+        Promise.resolve(
+          callback({
+            // transaction manager mock - not used directly by the mocked services
+          }),
+        ),
+      );
+      (mockControleV1Service.execute as jest.Mock).mockResolvedValue([aControle()]);
+      (mockControleMetierV2Service.execute as jest.Mock).mockResolvedValue([aControle()]);
+      (mockControleGateway.createControle as jest.Mock).mockResolvedValue({});
+      (mockQueueService.send as jest.Mock).mockRejectedValue(new Error('pg-boss insert failed'));
+
+      await service.process({ depotId, filePath });
+
+      expect(mockControleGateway.createControle).toHaveBeenCalledWith(
+        expect.objectContaining({
+          error: ErrorCode.E2_999,
+          depotId,
+        }),
+      );
+
+      expect(mockDepotService.update).toHaveBeenCalledWith(depotId, {
+        status: DepotStatus.REJETE,
+        step: DepotStep.CONTROLE_FAILED,
+        controleStatus: ControleStatus.FAILED,
+        error: DepotError.CONTROLE_METIER_TECHNICAL_FAILURE,
+      });
+    });
+
+    it('rethrows without rejecting on a non-final attempt', async () => {
+      (mockDataSource.transaction as jest.Mock).mockImplementation((callback) =>
+        Promise.resolve(
+          callback({
+            // transaction manager mock - not used directly by the mocked services
+          }),
+        ),
+      );
+      (mockControleV1Service.execute as jest.Mock).mockResolvedValue([aControle()]);
+      (mockControleMetierV2Service.execute as jest.Mock).mockResolvedValue([aControle()]);
+      const enqueueError = new Error('pg-boss insert failed');
+      (mockQueueService.send as jest.Mock).mockRejectedValue(enqueueError);
+
+      await expect(service.process({ depotId, filePath, isFinalAttempt: false })).rejects.toThrow(enqueueError);
+
+      expect(mockControleGateway.createControle).not.toHaveBeenCalled();
+      expect(mockDepotService.update).toHaveBeenCalledTimes(2);
+      expect(mockDepotService.update).toHaveBeenLastCalledWith(depotId, {
+        controleStatus: ControleStatus.SUCCESS,
+        step: DepotStep.CONTROLE_COMPLETED,
+        etapeMetier: EtapeMetier.CONTROLE_METIER,
+      });
+    });
+  });
+
   describe('when a technical error occurs', () => {
-    it('creates a technical error control and rejects the depot without rapport or SANDRE dispatch', async () => {
+    it('creates a technical error control and rejects the depot on the final attempt', async () => {
       const testError = new Error('Database connection timeout');
 
       (mockDataSource.transaction as jest.Mock).mockImplementation((): Promise<never> => {
@@ -187,6 +243,24 @@ describe('ControleMetierProcessorService - sequential dispatch', () => {
         error: DepotError.CONTROLE_METIER_TECHNICAL_FAILURE,
       });
 
+      expect(mockQueueService.send).not.toHaveBeenCalled();
+    });
+
+    it('rethrows without persisting an error control or rejecting the depot when a retry remains', async () => {
+      const testError = new Error('S3 connection reset');
+
+      (mockDataSource.transaction as jest.Mock).mockImplementation((): Promise<never> => {
+        throw testError;
+      });
+
+      await expect(service.process({ depotId, filePath, isFinalAttempt: false })).rejects.toThrow(testError);
+
+      expect(mockControleGateway.createControle).not.toHaveBeenCalled();
+      expect(mockDepotService.update).toHaveBeenCalledTimes(1);
+      expect(mockDepotService.update).toHaveBeenCalledWith(depotId, {
+        status: DepotStatus.EN_COURS_DE_TRAITEMENT,
+        step: DepotStep.CONTROLE_IN_PROGRESS,
+      });
       expect(mockQueueService.send).not.toHaveBeenCalled();
     });
   });

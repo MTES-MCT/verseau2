@@ -76,8 +76,7 @@ describe('ControleSandreUploadProcessorService', () => {
       service.process({
         depotId: 'dep_1',
         filePath: 'depot.xml',
-        retryCount: 0,
-        retryLimit: 2,
+        isFinalAttempt: false,
       }),
     ).rejects.toThrow('SANDRE unavailable');
 
@@ -89,8 +88,7 @@ describe('ControleSandreUploadProcessorService', () => {
     expect(mockQueueService.send).not.toHaveBeenCalled();
     expect(loggerValueMock.log).toHaveBeenCalledWith('Depot dep_1 - SANDRE upload failed', {
       errorMessage: error.message,
-      retryCount: 0,
-      retryLimit: 2,
+      isFinalAttempt: false,
     });
     expect(loggerValueMock.debug).not.toHaveBeenCalled();
     expect(loggerValueMock.error).not.toHaveBeenCalled();
@@ -105,8 +103,7 @@ describe('ControleSandreUploadProcessorService', () => {
       service.process({
         depotId: 'dep_1',
         filePath: 'depot.xml',
-        retryCount: 2,
-        retryLimit: 2,
+        isFinalAttempt: true,
       }),
     ).rejects.toThrow('SANDRE unavailable');
 
@@ -124,8 +121,7 @@ describe('ControleSandreUploadProcessorService', () => {
     expect(mockQueueService.send).not.toHaveBeenCalled();
     expect(loggerValueMock.log).toHaveBeenCalledWith('Depot dep_1 - SANDRE upload failed', {
       errorMessage: error.message,
-      retryCount: 2,
-      retryLimit: 2,
+      isFinalAttempt: true,
     });
     expect(loggerValueMock.debug).not.toHaveBeenCalled();
     expect(loggerValueMock.error).not.toHaveBeenCalled();

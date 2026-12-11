@@ -5,6 +5,10 @@ import { Queue, QueueJob, QueueOptions, PGBOSS, QUEUE_PREFIX, resolveQueueName }
 import type { PgBoss, SendOptions } from './pgboss';
 import { traceQueueProcess, traceQueuePublish } from '../../monitoring/queueTracing';
 
+export function isFinalAttempt(job: Pick<QueueJob, 'retryCount' | 'retryLimit'>): boolean {
+  return (job.retryCount ?? 0) >= (job.retryLimit ?? 0);
+}
+
 @Injectable()
 export class QueueService implements Queue {
   constructor(

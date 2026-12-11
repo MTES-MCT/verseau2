@@ -3,6 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { ClsService } from 'nestjs-cls';
 import type { CustomClsStore, JobLogContext } from '@shared/logger/cls-store.interface';
 import { QueueGateway, QueueName, QueueOptions } from '@queue/queue';
+import { isFinalAttempt } from '@queue/queue.service';
 import type { DiffusionRapportJobData, EmailJobData, Queue, QueueJob } from '@queue/queue';
 import { FileProcessorService } from './fileProcessor/fileProcessor.service';
 import { AntivirusProcessorService } from './antivirus/antivirusProcessor.service';
@@ -182,7 +183,10 @@ export class WorkerService implements OnModuleInit {
                 async () => {
                   const startedAt = this.logJobStarted(context);
                   try {
-                    const result = await this.controleMetierProcessorService.process(job.data);
+                    const result = await this.controleMetierProcessorService.process({
+                      ...job.data,
+                      isFinalAttempt: isFinalAttempt(job),
+                    });
                     this.logJobCompleted(context, startedAt);
                     return result;
                   } catch (error: unknown) {
@@ -207,8 +211,7 @@ export class WorkerService implements OnModuleInit {
                   try {
                     const result = await this.controleSandreUploadProcessorService.process({
                       ...job.data,
-                      retryCount: job.retryCount,
-                      retryLimit: job.retryLimit,
+                      isFinalAttempt: isFinalAttempt(job),
                     });
                     this.logJobCompleted(context, startedAt);
                     return result;
