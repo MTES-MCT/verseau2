@@ -4,7 +4,7 @@ import type { ClsService } from 'nestjs-cls';
 import type { CustomClsStore } from '@shared/logger/cls-store.interface';
 import type { PgBoss, SendOptions } from './pgboss';
 import type { QueueJob } from './queue';
-import { QueueService } from './queue.service';
+import { QueueService, isFinalAttempt } from './queue.service';
 
 jest.mock('@sentry/nestjs', () => {
   const { createMock } = jest.requireActual<typeof import('@golevelup/ts-jest')>('@golevelup/ts-jest');
@@ -130,5 +130,18 @@ describe('QueueService tracing', () => {
     ]);
     expect(handler).toHaveBeenCalledWith([job]);
     expect(Sentry.startSpan).not.toHaveBeenCalled();
+  });
+});
+
+describe('isFinalAttempt', () => {
+  it.each([
+    { retryCount: undefined, retryLimit: undefined, expected: true },
+    { retryCount: 0, retryLimit: 0, expected: true },
+    { retryCount: 0, retryLimit: 2, expected: false },
+    { retryCount: 1, retryLimit: 2, expected: false },
+    { retryCount: 2, retryLimit: 2, expected: true },
+    { retryCount: 3, retryLimit: 2, expected: true },
+  ])('is $expected for retryCount $retryCount and retryLimit $retryLimit', ({ retryCount, retryLimit, expected }) => {
+    expect(isFinalAttempt({ retryCount, retryLimit })).toBe(expected);
   });
 });
