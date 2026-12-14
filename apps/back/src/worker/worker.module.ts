@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { FileProcessorService } from './fileProcessor/fileProcessor.service';
 import { AntivirusProcessorService } from './antivirus/antivirusProcessor.service';
+import { AntivirusMonitorService } from './antivirus/antivirusMonitor.service';
 import { DossierModule } from '@dossier/dossier.module';
 import { InfraModule } from '@infra/infra.module';
 import { NotificationModule } from '@notification/notification.module';
@@ -35,6 +36,7 @@ import { DepotUploadRepository } from '@dossier/depot/depotUpload.repository';
     { provide: DepotUploadGateway, useClass: DepotUploadRepository },
     FileProcessorService,
     AntivirusProcessorService,
+    AntivirusMonitorService,
     WorkerService,
     SftpAgentVerseauProcessorService,
     ControleMetierProcessorService,

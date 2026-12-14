@@ -10,7 +10,17 @@ export interface ScanLogMetadata {
 export type AntivirusScanOutcome =
   { verdict: Exclude<AntivirusScanResponse['verdict'], 'error'> } | { verdict: 'error'; retryable: boolean };
 
+export interface AntivirusReadiness {
+  status: 'ready';
+  engineVersion?: string;
+  signatureVersion?: string;
+  signatureUpdatedAt?: string;
+}
+
 export interface AntivirusGateway {
+  /** Only available for a configured, live scanner. */
+  getReadiness?(signal: AbortSignal): Promise<AntivirusReadiness | null>;
+
   /** Consumes the stream and returns a verified verdict or a sanitized failure. */
   scanStream(
     stream: Readable,

@@ -33,6 +33,32 @@ describe('HttpAntivirusGateway', () => {
 
   const scan = () => gateway.scanStream(Readable.from([buffer]), buffer.length);
 
+  const ready = {
+    status: 'ready',
+    engineVersion: '1.4.3',
+    signatureVersion: '27500',
+    signatureUpdatedAt: '2026-12-14T08:00:00Z',
+  };
+  it.each([
+    [200, { ...ready, token: 'unexpected' }, ready],
+    [503, ready, null],
+    [200, { status: 'live' }, null],
+    [200, null, null],
+  ] as const)('checks authenticated readiness for HTTP %i with %j', async (status, data, expected) => {
+    client.get.mockResolvedValue({ status, data });
+    const signal = new AbortController().signal;
+    await expect(gateway.getReadiness(signal)).resolves.toEqual(expected);
+    expect(client.get).toHaveBeenCalledWith(
+      'http://antivirus.internal:3011/health/ready',
+      expect.objectContaining({
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+        maxRedirects: 0,
+        proxy: false,
+        signal,
+      }),
+    );
+  });
+
   it.each(['clean', 'rejected'] as const)('accepts a verified complete %s verdict', async (verdict) => {
     const result = { verdict };
     respond(result);

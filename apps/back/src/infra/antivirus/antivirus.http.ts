@@ -2,7 +2,7 @@ import { type Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import axios, { type AxiosInstance, type AxiosResponse } from 'axios';
 import { antivirusScanResponseSchema, MAX_DEPOT_FILE_SIZE_BYTES } from '@lib/dossier';
-import type { AntivirusGateway, AntivirusScanOutcome, ScanLogMetadata } from './antivirus.gateway';
+import type { AntivirusGateway, AntivirusReadiness, AntivirusScanOutcome, ScanLogMetadata } from './antivirus.gateway';
 import type { AntivirusHttpConfig } from './antivirus.config';
 
 const lengthMismatch = new Error('SCANNER_LENGTH_MISMATCH');
@@ -13,6 +13,31 @@ export class HttpAntivirusGateway implements AntivirusGateway {
     private readonly config: AntivirusHttpConfig,
     private readonly client: AxiosInstance = axios.create(),
   ) {}
+
+  async getReadiness(signal: AbortSignal): Promise<AntivirusReadiness | null> {
+    const url = new URL('/health/ready', this.config.url);
+    const { status, data } = await this.client.get<unknown>(url.href, {
+      adapter: 'http',
+      headers: { Authorization: `Bearer ${this.config.token}`, Accept: 'application/json' },
+      signal,
+      maxRedirects: 0,
+      proxy: false,
+      maxContentLength: 16 * 1024,
+      responseType: 'json',
+      validateStatus: () => true,
+    });
+    if (status !== 200 || !data || typeof data !== 'object' || !('status' in data) || data.status !== 'ready') {
+      return null;
+    }
+    const readiness: AntivirusReadiness = { status: 'ready' };
+    for (const key of ['engineVersion', 'signatureVersion', 'signatureUpdatedAt'] as const) {
+      const value = (data as Record<string, unknown>)[key];
+      if (typeof value === 'string') {
+        readiness[key] = value;
+      }
+    }
+    return readiness;
+  }
 
   async scanStream(
     source: Readable,

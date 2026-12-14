@@ -16,6 +16,8 @@ Backend implementers: this is the canonical standalone wire contract (no shared 
 
 Only an explicit JSON `clean` verdict on HTTP 200 permits processing. A missing or malformed response, a timeout, an incomplete upload, or an engine/signature change cannot authorize processing. Scanner diagnostics are logged locally with validated request metadata; they are not sent to the worker. A disconnected scan may still be executing, so the scanner keeps its busy cooldown through the bounded engine scan time.
 
+The worker checks readiness asynchronously at startup and every five minutes (on Scalingo, only the replica whose container name ends in `-1` repeats the check). Each request has a five-second deadline. Three consecutive failures trigger one Sentry event per outage when configured; recovery is logged. Bypassed or unconfigured scanners are skipped. These checks never gate file processing or replace a scan verdict.
+
 `GET /health/live`: 200 `{ "status": "live" }` (process only).
 `GET /health/ready`: 200 `{ "status": "ready", "engineVersion": string, "signatureVersion": string, "signatureUpdatedAt": string }` only after clamd PING + VERSION and freshness validation; otherwise an error verdict. Probes share one bounded in-flight check, not an unbounded daemon queue. Readiness is independent of scan-slot availability.
 
