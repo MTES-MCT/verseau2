@@ -10,8 +10,7 @@ export interface Scenario {
   codeScenario: SandreScenarioCode;
   versionScenario: SandreScenarioVersion;
   dateDebutReference: string;
-  // Unused by controleV1 and controleMetierV2 services - commented out to reduce object size
-  // dateFinReference: string;
+  dateFinReference?: string;
   emetteur: Emetteur;
 }
 

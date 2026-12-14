@@ -72,9 +72,7 @@ export const Breadcrumb = () => {
 
   let currentPageLabel = '';
   if (location.pathname === AppRoutes.DEPOT_UPLOAD) {
-    currentPageLabel = 'Sélection du fichier';
-  } else if (location.pathname === AppRoutes.DEPOT_UPLOAD_RECAP) {
-    currentPageLabel = 'Récapitulatif';
+    currentPageLabel = 'Déposer un fichier';
   } else if (location.pathname === AppRoutes.DASHBOARD) {
     currentPageLabel = 'Tableau de bord';
   } else if (location.pathname === AppRoutes.CONFORMITE_DASHBOARD) {

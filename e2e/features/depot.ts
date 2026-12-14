@@ -5,18 +5,98 @@ const failedFilename = 'depot-controle-en-echec.xml';
 const masaReport = 'Retour MASA pour le dépôt';
 let depotId: string;
 
-function uploadFile(file: string) {
+function checkConfirmationButton() {
+  cy.contains('button', 'Confirmer le dépôt')
+    .should('be.enabled')
+    .should(($button) => {
+      const button = $button[0];
+      expect(button.offsetWidth).to.be.lessThan(button.parentElement!.clientWidth);
+      expect(button.scrollWidth).to.be.at.most(button.clientWidth);
+    });
+}
+
+When('je sélectionne un fichier XML valide', () => {
   cy.visit('/depot/upload');
-  cy.get('input[type="file"]').selectFile(`fixtures/files/${file}`);
-  cy.contains('button', "Passer à l'étape 2").click();
-  cy.contains('button', 'Étape 3 finaliser le dépôt').should('be.enabled');
+  cy.contains('p', 'Vous pourrez vérifier les informations du fichier').should(($hint) => {
+    const icon = getComputedStyle($hint[0], '::before');
+    expect(icon.maskImage).not.to.eq('none');
+    expect(parseFloat(icon.width)).to.be.greaterThan(0);
+  });
+  cy.get('input[type="file"]').then(($input) => {
+    const input = $input[0];
+    const top = $input.offset()?.top;
+    const height = input.offsetHeight;
+    cy.wrap($input).selectFile(`fixtures/files/${filename}`, { scrollBehavior: false });
+    cy.contains('button', 'Confirmer le dépôt').should('be.enabled');
+    cy.get('input[type="file"]').should(($current) => {
+      expect($current[0]).to.equal(input);
+      expect($current.offset()?.top).to.equal(top);
+      expect(input.offsetHeight).to.equal(height);
+    });
+  });
+});
+
+Then('le fichier apparaît dans la zone de dépôt avec son récapitulatif en dessous', () => {
+  cy.location('pathname').should('eq', '/depot/upload');
+  cy.get('input[type="file"]').closest('label').should('contain.text', filename).and('contain.text', '1,5 Ko');
+  cy.contains('h2', 'Informations du fichier')
+    .closest('.fr-card')
+    .within(() => {
+      cy.contains('01/01/2024 – 31/12/2024').should('be.visible');
+      cy.contains('Droits de dépôt vérifiés').should('be.visible');
+    });
+  checkConfirmationButton();
+  cy.viewport(375, 812);
+  checkConfirmationButton();
+  cy.viewport(Cypress.config('viewportWidth'), Cypress.config('viewportHeight'));
+});
+
+function confirmUpload() {
   cy.intercept('POST', '**/api/depot/*/upload/complete').as('upload');
-  cy.contains('button', 'Étape 3 finaliser le dépôt').click();
+  cy.contains('button', 'Confirmer le dépôt').click();
   cy.wait('@upload').then(({ response }) => {
     expect(response?.statusCode).to.eq(201);
     depotId = (response?.body as { id: string }).id;
   });
-  cy.location('pathname').should('eq', '/dashboard');
+  cy.location('pathname').should('eq', '/depot/upload');
+  cy.contains('Votre dépôt a bien été enregistré').should('be.visible');
+  cy.contains('a', 'Consulter le dépôt').should(($link) => expect($link.attr('href')).to.eq(`/controle/${depotId}`));
+}
+
+When('je confirme le dépôt', confirmUpload);
+
+Then('je peux consulter le dépôt ou déposer un autre fichier', () => {
+  cy.contains('a', 'Consulter le dépôt').should('be.visible');
+  cy.contains('button', 'Déposer un autre fichier')
+    .should('be.visible')
+    .should(($button) => {
+      const button = $button[0];
+      const group = button.parentElement!;
+      const left = group.querySelector('a')!.getBoundingClientRect().left;
+      const right = button.getBoundingClientRect().right;
+      const bounds = group.getBoundingClientRect();
+      expect(left - bounds.left).to.be.closeTo(bounds.right - right, 1);
+    });
+});
+
+When('je choisis de déposer un autre fichier', () => {
+  cy.contains('button', 'Déposer un autre fichier').click();
+});
+
+Then('le formulaire de dépôt est prêt pour un nouveau fichier', () => {
+  cy.location('pathname').should('eq', '/depot/upload');
+  cy.get('input[type="file"]').should('be.enabled').and('have.value', '');
+  cy.contains(filename).should('not.exist');
+  cy.contains('Informations du fichier').should('not.exist');
+  cy.contains('button', 'Confirmer le dépôt').should('not.exist');
+});
+
+function uploadFile(file: string) {
+  cy.visit('/depot/upload');
+  cy.get('input[type="file"]').selectFile(`fixtures/files/${file}`);
+  cy.contains('button', 'Confirmer le dépôt').should('be.enabled');
+  confirmUpload();
+  cy.visit('/dashboard');
 }
 
 When("je dépose un fichier d'autosurveillance valide", () => {
@@ -142,7 +222,6 @@ When("je sélectionne un fichier d'autosurveillance pour un ouvrage non autoris�
   cy.intercept('POST', '**/api/depot/*/upload/complete').as('uploadRefuse');
   cy.visit('/depot/upload');
   cy.get('input[type="file"]').selectFile('fixtures/files/depot-sans-droits.xml');
-  cy.contains('button', "Passer à l'étape 2").click();
 });
 
 Then('mes droits de dépôt sur ce fichier sont refusés', () => {
@@ -150,11 +229,11 @@ Then('mes droits de dépôt sur ce fichier sont refusés', () => {
     expect(response?.statusCode).to.eq(200);
     expect(response?.body).to.deep.eq({ authorized: false, errorCode: 'DROITS_INSUFFISANTS' });
   });
-  cy.contains('Droits de dépôt - habilitations du déposant insuffisantes').should('be.visible');
+  cy.contains('Vous n’avez pas les droits nécessaires pour déposer ce fichier.').should('be.visible');
 });
 
 Then('je ne peux pas finaliser le dépôt', () => {
-  cy.contains('button', 'Étape 3 finaliser le dépôt').should('be.disabled');
+  cy.contains('button', 'Confirmer le dépôt').should('be.disabled');
   cy.get('@uploadRefuse.all').should('have.length', 0);
-  cy.location('pathname').should('eq', '/depot/upload/recap');
+  cy.location('pathname').should('eq', '/depot/upload');
 });

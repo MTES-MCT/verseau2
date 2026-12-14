@@ -28,7 +28,7 @@ export function useCheckDroitsDeDepot({
     if (cdOuvrageDepollutionList.length === 0 && cdSystemeCollecteList.length === 0) {
       return enabled ? 'authorized' : 'error';
     }
-    if (query.isLoading) {
+    if (query.isFetching) {
       return 'loading';
     }
     if (query.isError) {
@@ -45,7 +45,7 @@ export function useCheckDroitsDeDepot({
     cdOuvrageDepollutionList.length,
     cdSystemeCollecteList.length,
     enabled,
-    query.isLoading,
+    query.isFetching,
     query.isError,
     query.data?.authorized,
     query.data?.errorCode,

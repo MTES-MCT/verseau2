@@ -359,8 +359,7 @@ function mapScenario(raw: any): Scenario {
     versionScenario: raw[SandreTags.VersionScenario],
     emetteur: mapEmetteur(raw[SandreTags.Emetteur]),
     dateDebutReference: raw[SandreTags.DateDebutReference],
-    // Unused by controleV1 and controleMetierV2 services - commented out to reduce object size
-    // dateFinReference: raw[SandreTags.DateFinReference],
+    dateFinReference: raw[SandreTags.DateFinReference],
   };
 }
 

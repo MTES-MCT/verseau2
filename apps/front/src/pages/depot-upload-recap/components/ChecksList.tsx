@@ -1,5 +1,4 @@
 import { fr } from '@codegouvfr/react-dsfr';
-import { RecapCard } from './RecapCard';
 import type { DroitsDeDepotStatus } from '../../../hooks/useCheckDroitsDeDepot';
 import '../../../../icons/fr-icon-loader-5-line.css';
 
@@ -21,19 +20,19 @@ function getDroitsDeDepotDisplay(status: DroitsDeDepotStatus): {
     case 'loading':
       return {
         icon: 'fr-icon-loader-5-line',
-        label: 'Droits de dépôt - vérification en cours',
+        label: 'Vérification des droits de dépôt en cours…',
         colorClassName: undefined,
       };
     case 'authorized':
       return {
         icon: 'fr-icon-checkbox-circle-line',
-        label: 'Droits de dépôt - habilitations du déposant vérifiées',
+        label: 'Droits de dépôt vérifiés',
         colorClassName: 'fr-label--success',
       };
     case 'unauthorized':
       return {
         icon: 'fr-icon-close-circle-line',
-        label: 'Droits de dépôt - habilitations du déposant insuffisantes',
+        label: 'Vous n’avez pas les droits nécessaires pour déposer ce fichier.',
         colorClassName: 'fr-label--error',
       };
     case 'flux_qualifie_interdit':
@@ -56,13 +55,12 @@ export function ChecksList({ droitsDeDepotStatus }: ChecksListProps) {
   const droitsDeDepot = getDroitsDeDepotDisplay(droitsDeDepotStatus);
 
   return (
-    <RecapCard className="fr-mb-0">
-      <h3 className="fr-h5 fr-mb-1w">Principales vérifications effectuées</h3>
-      <p className="fr-mb-3w fr-text-default--grey">Les contrôles suivants ont été appliqués au fichier :</p>
-      <div className="fr-mb-3w fr-text-default--grey">
+    <section>
+      <h2 className="fr-h5 fr-mb-1w">Vérifications préalables</h2>
+      <div className="fr-text-default--grey">
         <p className="fr-mb-1v">
           <span className={fr.cx('fr-icon-checkbox-circle-line', 'fr-label--success', 'fr-mr-1w')} aria-hidden="true" />
-          Format du fichier - validation XML
+          Format XML reconnu
         </p>
         <p className="fr-mb-1v">
           <span
@@ -72,6 +70,6 @@ export function ChecksList({ droitsDeDepotStatus }: ChecksListProps) {
           {droitsDeDepot.label}
         </p>
       </div>
-    </RecapCard>
+    </section>
   );
 }

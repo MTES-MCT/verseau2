@@ -39,3 +39,12 @@ Fonctionnalité: Dépôt d'un fichier d'autosurveillance
     Quand je sélectionne un fichier d'autosurveillance pour un ouvrage non autorisé
     Alors mes droits de dépôt sur ce fichier sont refusés
     Et je ne peux pas finaliser le dépôt
+
+  Scénario: Vérifier un fichier et commencer un nouveau dépôt sans changer de page
+    Étant donné que je suis connecté comme déposant autorisé
+    Quand je sélectionne un fichier XML valide
+    Alors le fichier apparaît dans la zone de dépôt avec son récapitulatif en dessous
+    Quand je confirme le dépôt
+    Alors je peux consulter le dépôt ou déposer un autre fichier
+    Quand je choisis de déposer un autre fichier
+    Alors le formulaire de dépôt est prêt pour un nouveau fichier
