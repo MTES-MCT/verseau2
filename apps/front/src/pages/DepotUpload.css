@@ -1,0 +1,10 @@
+.file-analysis-progress {
+  height: 0.5rem;
+  overflow: hidden;
+  background-color: var(--background-contrast-blue-france);
+}
+
+.file-analysis-progress > div {
+  height: 100%;
+  background-color: var(--background-action-high-blue-france);
+}

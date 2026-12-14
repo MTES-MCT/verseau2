@@ -1,5 +1,7 @@
 # Cypress / Gherkin E2E
 
+The isolated E2E worker records an antivirus bypass when no scanner is configured. To exercise a scanner, supply `ANTIVIRUS_URL` and `ANTIVIRUS_TOKEN`. An explicit `ANTIVIRUS_BYPASS` takes precedence.
+
 Run from the repository root with Node.js 26.15.0 (or a newer 26.x release), pnpm 12.28.0, Docker and a Cypress-supported desktop runtime (macOS, Windows or glibc-based Linux):
 
 ```sh

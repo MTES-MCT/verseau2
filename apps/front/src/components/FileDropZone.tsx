@@ -1,81 +1,86 @@
 import { useState } from 'react';
-import { Upload } from '@codegouvfr/react-dsfr/Upload';
+import { Alert } from '@codegouvfr/react-dsfr/Alert';
 import './FileDropZone.css';
 
-export interface FileDropZoneProps {
-  onFileChange: (file: File | null) => void;
-  acceptedFileTypes?: string;
-  label?: string;
-  hint?: string;
-  selectedFile?: File | null;
+interface FileDropZoneProps {
+  file: File | null;
+  disabled: boolean;
+  onSelect: (file: File) => void;
 }
 
-export function FileDropZone({
-  onFileChange,
-  acceptedFileTypes = '.xml',
-  label = 'Fichier de données XML',
-  hint = 'Formats acceptés : .xml',
-  selectedFile: externalSelectedFile = null,
-}: FileDropZoneProps) {
-  const [isDraggingOver, setIsDraggingOver] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+function formatFileSize(bytes: number) {
+  if (bytes < 1024) {
+    return `${bytes} o`;
+  }
+  const inMegabytes = bytes >= 1024 ** 2;
+  const size = bytes / (inMegabytes ? 1024 ** 2 : 1024);
+  return `${size.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} ${inMegabytes ? 'Mo' : 'Ko'}`;
+}
 
-  const handleFileChange = (file: File | undefined) => {
-    if (!file) {
-      onFileChange(null);
+export function FileDropZone({ file, disabled, onSelect }: FileDropZoneProps) {
+  const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState(false);
+
+  function select(files: FileList | null) {
+    if (disabled || !files?.length) {
       return;
     }
-    if (!file.name.endsWith('.xml')) {
-      onFileChange(null);
-      setError('Le fichier doit être un fichier XML.');
+    if (files.length !== 1) {
+      setError(true);
       return;
     }
-    setError(null);
-    onFileChange(file);
-  };
-
-  const handleInputFileChange: React.ChangeEventHandler<HTMLInputElement> = (event) => {
-    handleFileChange(event.target.files?.[0]);
-  };
-
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDraggingOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      handleFileChange(e.dataTransfer.files[0]);
-    }
-  };
+    setError(false);
+    onSelect(files[0]);
+  }
 
   return (
-    <div
-      className={`drop-zone ${isDraggingOver ? 'is-dragged-over' : ''}`}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setIsDraggingOver(true);
-      }}
-      onDragLeave={() => setIsDraggingOver(false)}
-      onDrop={handleDrop}
-      role="region"
-      aria-label="Zone de dépôt de fichier"
-    >
-      {!externalSelectedFile && (
-        <p className="drop-zone-instruction">
-          {isDraggingOver
-            ? 'Déposez le fichier ici'
-            : 'Glissez-déposez votre fichier XML ici ou cliquez pour sélectionner'}
-        </p>
-      )}
-      <Upload
-        label={label}
-        state={error ? 'error' : 'default'}
-        stateRelatedMessage={error}
-        hint={externalSelectedFile ? `Fichier sélectionné : ${externalSelectedFile.name}` : hint}
-        nativeInputProps={{
-          accept: acceptedFileTypes,
-          'aria-label': 'Sélectionner un fichier de données XML',
-          onChange: handleInputFileChange,
+    <>
+      <label
+        className={`drop-zone fr-p-3w ${dragging ? 'is-dragged-over' : ''}`}
+        onDragOver={(event) => {
+          event.preventDefault();
+          setDragging(!disabled);
         }}
-      />
-    </div>
+        onDragLeave={() => setDragging(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragging(false);
+          select(event.dataTransfer.files);
+        }}
+      >
+        <span className="fr-icon-upload-line fr-icon--lg" aria-hidden="true" />
+        <span className="drop-zone-description" aria-live="polite">
+          {file ? (
+            <>
+              <strong>{file.name}</strong>
+              <span className="drop-zone-size fr-ml-1w">{formatFileSize(file.size)}</span>
+            </>
+          ) : (
+            <strong>Glissez-déposez votre fichier XML ici ou</strong>
+          )}
+        </span>
+        <span className="fr-btn" aria-disabled={disabled}>
+          {file ? 'Remplacer le fichier' : 'Sélectionner un fichier'}
+        </span>
+        <input
+          type="file"
+          accept=".xml"
+          disabled={disabled}
+          aria-label={file ? 'Remplacer le fichier' : 'Sélectionner un fichier'}
+          onChange={(event) => {
+            select(event.target.files);
+            event.target.value = '';
+          }}
+        />
+      </label>
+      {error && (
+        <Alert
+          className="fr-mt-2w"
+          severity="error"
+          small
+          description={`Sélectionnez un seul fichier à la fois.${file ? ' Le fichier précédent reste sélectionné.' : ''}`}
+        />
+      )}
+    </>
   );
 }

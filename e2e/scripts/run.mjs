@@ -219,7 +219,11 @@ try {
   await run('node', ['--import', 'tsx', 'fixtures/database/seed.mjs', 'user'], e2e, 'seed-user');
 
   console.log('[e2e] Starting backend worker');
-  const worker = start('node', ['dist/mainWorker.js'], back, 'worker', { PROCESS_TYPE: 'worker' });
+  const worker = start('node', ['dist/mainWorker.js'], back, 'worker', {
+    PROCESS_TYPE: 'worker',
+    // The isolated Compose stack does not include a scanner.
+    ANTIVIRUS_BYPASS: env.ANTIVIRUS_BYPASS ?? (env.ANTIVIRUS_URL || env.ANTIVIRUS_TOKEN ? 'false' : 'true'),
+  });
   // A worker has no HTTP endpoint; its startup log signals that subscriptions are installed.
   const workerLog = resolve(e2e, 'artifacts/logs/worker.log');
   const deadline = Date.now() + 120000;
