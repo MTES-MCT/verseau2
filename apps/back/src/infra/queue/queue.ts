@@ -16,9 +16,12 @@ export interface QueueJob<TData = object> {
   data: TData;
   retryLimit?: number;
   retryCount?: number;
+  expireInSeconds?: number;
+  startedOn?: Date;
 }
 
 export enum QueueName {
+  antivirus_scan = 'antivirus_scan',
   process_file = 'process_file',
   cleanup_depot_upload = 'cleanup_depot_upload',
   email = 'email',

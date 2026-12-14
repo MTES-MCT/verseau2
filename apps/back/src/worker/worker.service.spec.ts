@@ -4,6 +4,7 @@ import { QueueName, QueueOptions } from '@queue/queue';
 import type { Queue } from '@queue/queue';
 import type { LoggerService } from '@shared/logger/logger.service';
 import type { FileProcessorService } from './fileProcessor/fileProcessor.service';
+import type { AntivirusProcessorService } from './antivirus/antivirusProcessor.service';
 import type { SftpAgentVerseauProcessorService } from './sftp/sftpAgentVerseauProcessor.service';
 import type { ControleMetierProcessorService } from './controleMetier/controleMetierProcessor.service';
 import type { ControleSandreUploadProcessorService } from './controleSandre/controle-sandre-upload.processor.service';
@@ -16,6 +17,7 @@ import { EmailTemplate } from '@notification/notification';
 import { performance } from 'node:perf_hooks';
 
 describe('WorkerService', () => {
+  const queueNames = Object.values(QueueName);
   type TestJob = {
     id: string;
     data: {
@@ -26,6 +28,7 @@ describe('WorkerService', () => {
     };
     retryCount?: number;
     retryLimit?: number;
+    signal?: AbortSignal;
   };
 
   afterEach(() => jest.restoreAllMocks());
@@ -54,6 +57,7 @@ describe('WorkerService', () => {
     };
 
     const process = jest.fn().mockResolvedValue(undefined);
+    const scan = jest.fn().mockResolvedValue(undefined);
     const send = jest.fn().mockResolvedValue({ response: {}, body: {} });
     const cleanup = jest.fn().mockResolvedValue(undefined);
 
@@ -70,77 +74,95 @@ describe('WorkerService', () => {
       cls,
       logger as unknown as LoggerService,
       { cleanup } as unknown as DepotUploadService,
+      { process: scan } as unknown as AntivirusProcessorService,
     );
 
     await service.onModuleInit();
 
-    return { work, handlers, logger, process, send, cleanup, runWith };
+    return { work, handlers, logger, process, scan, send, cleanup, runWith };
   }
 
-  it('registers every queue worker with batchSize 1', async () => {
+  it('registers a worker for every queue with batchSize 1', async () => {
     const { work } = await setup();
 
-    expect(work).toHaveBeenCalledTimes(Object.values(QueueName).length);
+    expect(work).toHaveBeenCalledTimes(queueNames.length);
 
-    for (const queueName of Object.values(QueueName)) {
+    for (const queueName of queueNames) {
       expect(work).toHaveBeenCalledWith(queueName, { batchSize: 1, includeMetadata: true }, expect.any(Function));
     }
   });
 
-  it.each(Object.values(QueueName))(
-    'logs a propagated %s failure once and preserves it for retry',
-    async (queueName) => {
-      const { handlers, logger, process, send, cleanup, runWith } = await setup();
-      const error = new Error('Unexpected processing failure');
-      process.mockRejectedValue(error);
-      send.mockRejectedValue(error);
-      cleanup.mockRejectedValue(error);
-      const handler = handlers.get(queueName);
-      if (!handler) {
-        throw new Error(`Missing worker for ${queueName}`);
-      }
-      const job = {
-        id: 'job_1',
-        data: {
-          depotId: 'dep_1',
-          template: EmailTemplate.RAPPORT,
-          params: { depotId: 'dep_1' },
-          correlationId: 'cid_1',
-        },
-        retryCount: 1,
-        retryLimit: 2,
-      };
+  it.each([
+    [QueueName.antivirus_scan, 'scan', { isFinalAttempt: true }],
+    [QueueName.process_file, 'process', {}],
+  ] as const)('routes %s only to %s and returns its result', async (queueName, processor, extraFields) => {
+    const { handlers, process, scan } = await setup();
+    const processors = { process, scan };
+    const result = { processed: true };
+    processors[processor].mockResolvedValue(result);
+    const data = { depotId: 'dep_1' };
+    const job = { id: 'job_1', data, retryCount: 3, retryLimit: 3, signal: new AbortController().signal };
 
-      await expect(handler([job])).rejects.toBe(error);
+    await expect(handlers.get(queueName)!([job])).resolves.toBe(result);
+    expect(processors[processor]).toHaveBeenCalledWith({ ...data, ...extraFields });
+    expect(process.mock.calls.length + scan.mock.calls.length).toBe(1);
+  });
 
-      const context = {
-        queueName,
-        jobId: 'job_1',
+  it.each(queueNames)('logs a propagated %s failure once and preserves it for retry', async (queueName) => {
+    const { handlers, logger, process, scan, send, cleanup, runWith } = await setup();
+    const error = new Error('Unexpected processing failure');
+    process.mockRejectedValue(error);
+    scan.mockRejectedValue(error);
+    send.mockRejectedValue(error);
+    cleanup.mockRejectedValue(error);
+    const handler = handlers.get(queueName);
+    if (!handler) {
+      throw new Error(`Missing worker for ${queueName}`);
+    }
+    const job = {
+      id: 'job_1',
+      data: {
         depotId: 'dep_1',
-        ...(queueName === QueueName.email ? { template: EmailTemplate.RAPPORT } : {}),
-        retryCount: 1,
-        retryLimit: 2,
-        attempt: 2,
-      };
-      expect(logger.error).toHaveBeenCalledTimes(1);
-      expect(logger.error).toHaveBeenCalledWith('Job processing failed', {
-        ...context,
-        durationMs: expect.any(Number) as unknown,
-        handlerOutcome: 'failed',
-        retryOutcome: 'retry_expected',
-        error,
-      });
-      const level = queueName === QueueName.controle_sandre_poll ? 'debug' : 'log';
-      expect(logger[level]).toHaveBeenCalledTimes(1);
-      expect(logger[level]).toHaveBeenCalledWith('Job processing started', context);
-      expect(runWith).toHaveBeenCalledWith({ correlationId: 'cid_1', jobContext: context }, expect.any(Function));
-      if (queueName === QueueName.controle_sandre_upload || queueName === QueueName.controle_metier) {
-        expect(process).toHaveBeenCalledWith({ ...job.data, isFinalAttempt: false });
-      }
-    },
-  );
+        template: EmailTemplate.RAPPORT,
+        params: { depotId: 'dep_1' },
+        correlationId: 'cid_1',
+      },
+      retryCount: 1,
+      retryLimit: 2,
+    };
 
-  it.each(Object.values(QueueName))('logs %s start and completion at the operational level', async (queueName) => {
+    await expect(handler([job])).rejects.toBe(error);
+
+    const context = {
+      queueName,
+      jobId: 'job_1',
+      depotId: 'dep_1',
+      ...(queueName === QueueName.email ? { template: EmailTemplate.RAPPORT } : {}),
+      retryCount: 1,
+      retryLimit: 2,
+      attempt: 2,
+    };
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    expect(logger.error).toHaveBeenCalledWith('Job processing failed', {
+      ...context,
+      durationMs: expect.any(Number) as unknown,
+      handlerOutcome: 'failed',
+      retryOutcome: 'retry_expected',
+      error,
+    });
+    const level = queueName === QueueName.controle_sandre_poll ? 'debug' : 'log';
+    expect(logger[level]).toHaveBeenCalledTimes(1);
+    expect(logger[level]).toHaveBeenCalledWith('Job processing started', context);
+    expect(runWith).toHaveBeenCalledWith({ correlationId: 'cid_1', jobContext: context }, expect.any(Function));
+    if (queueName === QueueName.controle_sandre_upload || queueName === QueueName.controle_metier) {
+      expect(process).toHaveBeenCalledWith({ ...job.data, isFinalAttempt: false });
+    }
+    if (queueName === QueueName.antivirus_scan) {
+      expect(scan).toHaveBeenCalledWith({ ...job.data, isFinalAttempt: false });
+    }
+  });
+
+  it.each(queueNames)('logs %s start and completion at the operational level', async (queueName) => {
     const { handlers, logger } = await setup();
     const handler = handlers.get(queueName);
     if (!handler) {

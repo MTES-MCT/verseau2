@@ -11,8 +11,9 @@ import { ControleSandreGroup } from '../components/ControleGroupSandre';
 import { MasaIntegrationStatus } from '../components/MasaIntegrationStatus';
 import { ClickableStatCard } from '../components/ClickableStatCard';
 import type { ControleFilterSet, ControleFilterType } from '../types/controle.types';
-import { ControleName } from '@lib/dossier';
+import { ControleName, DepotStatus } from '@lib/dossier';
 import { useControleStatistics } from '../hooks/useControleStatistics';
+import { useDepotStatus } from '../hooks/useDepotStatus';
 import {
   defaultActiveControleFilters,
   filterControlesByActiveFilters,
@@ -43,6 +44,18 @@ export function ControlePage() {
   const location = useLocation();
   const state: ControleLocationState = location.state;
   const numeroDepot = state?.numeroDepotVerseau1 || depotId;
+  const { data: depot, isLoading: isDepotStatusLoading } = useDepotStatus(depotId);
+  const isRejected = depot?.status === DepotStatus.REJETE;
+  let rejectionMessage = 'Le fichier de ce dépôt n’a pas pu être intégré.';
+  if (depot?.antivirusTechnicalFailure) {
+    rejectionMessage =
+      "Le dépôt a été rejeté car le contrôle antivirus n'a pas pu être effectué. Veuillez réessayer ultérieurement.";
+  } else if (depot?.antivirusThreatDetected) {
+    rejectionMessage = 'Le dépôt a été rejeté car le contrôle antivirus a détecté une menace dans le fichier.';
+  } else if (depot?.antivirusRejected) {
+    rejectionMessage = 'Le fichier a été refusé par le contrôle antivirus.';
+  }
+
   const [activeFilters, setActiveFilters] = useState<ControleFilterSet>(() => new Set(defaultActiveControleFilters));
   const {
     data: controles = [],
@@ -86,7 +99,7 @@ export function ControlePage() {
   const hasVisibleRoseauRows = filterControlesByActiveFilters(controlesV1, activeFilters).length > 0;
   const hasVisiblePfasRows = filterControlesByActiveFilters(controlesPfas, activeFilters).length > 0;
   const hasVisibleSandreRows = filterSandreControlesByActiveFilters(sandreControlesMapped, activeFilters).length > 0;
-  const hasVisibleMasaRow = masa === null || matchesMasaFilters(masa, activeFilters);
+  const hasVisibleMasaRow = masa === null ? !isRejected : matchesMasaFilters(masa, activeFilters);
   const hasAnyResult = controlesMapped.length > 0 || sandreControlesMapped.length > 0 || masa !== null;
 
   const visibleSections: ReactElement[] = [];
@@ -153,7 +166,7 @@ export function ControlePage() {
       : 'Une erreur est survenue lors du chargement des contrôles'
     : null;
 
-  if (isLoading) {
+  if (isLoading || (isDepotStatusLoading && !hasAnyResult && !errorMessage)) {
     return (
       <div className="fr-container fr-py-6w">
         <p>Chargement des contrôles...</p>
@@ -182,6 +195,10 @@ export function ControlePage() {
           </p>
         </div>
       </div>
+
+      {isRejected && (
+        <Alert severity="error" title="Dépôt rejeté" description={rejectionMessage} className="fr-mb-4w" />
+      )}
 
       {hasAnyResult && (
         <div className="fr-grid-row fr-grid-row--gutters fr-mb-2w">
@@ -237,7 +254,7 @@ export function ControlePage() {
         </Fragment>
       ))}
 
-      {!hasAnyResult && (
+      {!hasAnyResult && !isRejected && (
         <Alert
           severity="info"
           title="Aucun contrôle trouvé"

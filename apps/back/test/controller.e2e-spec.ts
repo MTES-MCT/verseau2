@@ -207,6 +207,10 @@ describe('Controller (e2e) - Access control', () => {
       return request(app.getHttpServer()).get('/depot').expect(401);
     });
 
+    it('/depot/:id/status (GET) - Should return 401 Unauthorized when no token is provided', async () => {
+      return request(app.getHttpServer()).get('/depot/1/status').expect(401);
+    });
+
     it('/depot/droits-de-depot (GET) - Should return 401 Unauthorized when no token is provided', async () => {
       return request(app.getHttpServer()).get('/depot/droits-de-depot').expect(401);
     });
@@ -627,6 +631,31 @@ describe('Depot access guards (e2e)', () => {
       jest.spyOn(authService, 'validateToken').mockResolvedValue(mockUser({ itvCdn: OWNER_ITV_CDN }));
     });
 
+    it.each([
+      [DepotError.ANTIVIRUS_RETRY_EXHAUSTED, true, false],
+      [DepotError.ANTIVIRUS_INFECTED, false, true],
+      [DepotError.ANTIVIRUS_REJECTED, false, false],
+      [DepotError.XML_INVALID, false, false],
+    ])(
+      '/depot/:id/status (GET) - Reports whether antivirus caused the rejection for %s',
+      async (error, antivirusTechnicalFailure, antivirusThreatDetected) => {
+        await app.get<DepotGateway>(DepotGateway).updateDepot(DEPOT_ID, {
+          status: DepotStatus.REJETE,
+          error,
+        });
+
+        return request(app.getHttpServer())
+          .get(`/depot/${DEPOT_ID}/status`)
+          .set('Cookie', ['access_token=token-user-1'])
+          .expect(200, {
+            status: DepotStatus.REJETE,
+            antivirusTechnicalFailure,
+            antivirusThreatDetected,
+            ...(error === DepotError.ANTIVIRUS_REJECTED && { antivirusRejected: true }),
+          });
+      },
+    );
+
     it('/depot/:depotId/controle (GET) - Should return 200', async () => {
       return request(app.getHttpServer())
         .get(`/depot/${DEPOT_ID}/controle`)
@@ -659,6 +688,17 @@ describe('Depot access guards (e2e)', () => {
         .mockResolvedValue(mockUser({ itvCdn: OWNER_ITV_CDN, isExpertNational: true }));
     });
 
+    it('/depot/:id/status (GET) - Gives the expert access to other depots', async () => {
+      return request(app.getHttpServer())
+        .get(`/depot/${DEPOT_ID}/status`)
+        .set('Cookie', ['access_token=token-user-1'])
+        .expect(200, {
+          status: DepotStatus.EN_COURS_DE_TRAITEMENT,
+          antivirusTechnicalFailure: false,
+          antivirusThreatDetected: false,
+        });
+    });
+
     it('/depot/:depotId/controle (GET) - Should return 200', async () => {
       return request(app.getHttpServer())
         .get(`/depot/${DEPOT_ID}/controle`)
@@ -689,6 +729,13 @@ describe('Depot access guards (e2e)', () => {
       jest
         .spyOn(authService, 'validateToken')
         .mockResolvedValue(mockUser({ itvCdn: OWNER_ITV_CDN, isExpertNational: false }));
+    });
+
+    it('/depot/:id/status (GET) - Should return 403', async () => {
+      return request(app.getHttpServer())
+        .get(`/depot/${DEPOT_ID}/status`)
+        .set('Cookie', ['access_token=token-user-1'])
+        .expect(403);
     });
 
     it('/depot/:depotId/controle (GET) - Should return 403', async () => {
