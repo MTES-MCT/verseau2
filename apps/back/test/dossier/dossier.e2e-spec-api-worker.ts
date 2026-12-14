@@ -353,6 +353,65 @@ describe('Dossier E2E - Real Queue Processing', () => {
       }
     }, 12000);
 
+    it.each([
+      { failure: 'retryable verdict', expectedJobStatus: 'completed' },
+      { failure: 'scanner exception', expectedJobStatus: 'failed' },
+    ])(
+      'exhausts three retries before rejecting a depot on $failure',
+      async ({ failure, expectedJobStatus }) => {
+        const depot = await dataSource.getRepository(DepotEntity).save({
+          id: createTestDepotId('scan_exhaustion'),
+          path: 'processing/scan-exhaustion.xml',
+          nomOriginalFichier: 'scan.xml',
+          tailleFichier: 7,
+          type: 'application/xml',
+          status: DepotStatus.EN_COURS_DE_TRAITEMENT,
+          step: DepotStep.PENDING,
+        });
+        s3Mock.seed(depot.path, '<root/>');
+        const scanner = app.get<AntivirusGateway>(AntivirusGateway);
+        const scan = jest.spyOn(scanner, 'scanStream');
+        if (failure === 'scanner exception') {
+          scan.mockRejectedValue(new Error('Scanner unavailable'));
+        } else {
+          scan.mockResolvedValue({ verdict: 'error', retryable: true });
+        }
+        try {
+          const job = {
+            depotId: depot.id,
+            filePath: depot.path,
+            utilisateur: { id: testUserId, nom: 'N', prenom: 'P' },
+          };
+          await app.get<Queue>(QueueGateway).send(QueueName.antivirus_scan, job, {
+            retryLimit: 3,
+            retryDelay: 0,
+            retryBackoff: false,
+          });
+          const result = await waitForJobCompletion(dataSource, QueueName.antivirus_scan, depot.id, {
+            timeoutMs: 10000,
+            pollIntervalMs: 100,
+          });
+          expect(result.status).toBe(expectedJobStatus);
+          expect(scan).toHaveBeenCalledTimes(4);
+          expect(await findDepotOrFail(depot.id)).toMatchObject({
+            status: DepotStatus.REJETE,
+            step: DepotStep.CONTROLE_FAILED,
+            error: DepotError.ANTIVIRUS_RETRY_EXHAUSTED,
+          });
+          expect(
+            await dataSource.getRepository(AntivirusAnalysisEntity).findOneBy({ depotId: depot.id }),
+          ).toMatchObject({
+            status: AntivirusStatus.ERROR,
+            retryable: true,
+          });
+          expect(await getJobsForDepot(dataSource, QueueName.process_file, depot.id)).toHaveLength(0);
+        } finally {
+          scan.mockRestore();
+        }
+      },
+      15000,
+    );
+
     it('rolls back both the clean verdict and real SQL publication when a scan handoff fails', async () => {
       const depot = await dataSource.getRepository(DepotEntity).save({
         id: createTestDepotId('scan_handoff'),

@@ -342,12 +342,19 @@ describe('Worker Service (e2e)', () => {
         filePath: path,
         utilisateur: { id: 'user_001', nom: 'Test', prenom: 'User' },
       };
-      await app.get(AntivirusProcessorService).process(job);
-      expect(queueMock.jobs).toEqual([expect.objectContaining({ name: QueueName.process_file })]);
-
-      await app
-        .get<DepotAntivirusGateway>(DepotAntivirusGateway)
-        .finishScan(job, { verdict: 'rejected' }, 'retry', jest.fn());
+      const processor = app.get(AntivirusProcessorService);
+      const scan = jest.spyOn(app.get<AntivirusGateway>(AntivirusGateway), 'scanStream');
+      try {
+        scan.mockImplementationOnce(async () => {
+          // A concurrent clean scan commits before this scan reports a rejection.
+          await processor.process(job);
+          return { verdict: 'rejected' };
+        });
+        await processor.process(job);
+        expect(queueMock.jobs).toEqual([expect.objectContaining({ name: QueueName.process_file })]);
+      } finally {
+        scan.mockRestore();
+      }
       const download = jest.spyOn(s3Mock, 'download');
       try {
         await fileProcessorService.process(job);
