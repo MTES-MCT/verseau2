@@ -6,6 +6,7 @@ import { FileDropZone } from '../components/FileDropZone';
 import { getControleRoute } from '../routes';
 import { ChecksList } from './depot-upload-recap/components/ChecksList';
 import { useDepotRecap } from './depot-upload-recap/useDepotRecap';
+import './DepotUpload.css';
 
 export function DepotUploadPage() {
   return (
@@ -22,8 +23,7 @@ function DepotForm() {
     selectFile,
     parsedData,
     parametreNames,
-    totalAnalyses,
-    parseMutation,
+    analysis,
     uploadMutation,
     droitsDeDepotStatus,
     retryDroits,
@@ -69,8 +69,23 @@ function DepotForm() {
         </p>
       )}
       <div aria-live="polite" className={file ? 'fr-card fr-p-3w fr-my-3w' : undefined}>
-        {file && !parsedData && !parseMutation.isError && <p className="fr-mb-0">Analyse du fichier en cours…</p>}
-        {parseMutation.isError && (
+        {analysis?.type === 'progress' && (
+          <>
+            <p className="fr-mb-1w">
+              <span id="file-analysis-label">Analyse du fichier en cours…</span>{' '}
+              <span aria-hidden="true">{analysis.percent} %</span>
+            </p>
+            <div
+              className="file-analysis-progress"
+              role="progressbar"
+              aria-labelledby="file-analysis-label"
+              aria-valuenow={analysis.percent}
+            >
+              <div style={{ width: `${analysis.percent}%` }} />
+            </div>
+          </>
+        )}
+        {analysis?.type === 'error' && (
           <Alert
             severity="error"
             title="Impossible de lire ce fichier"
@@ -95,7 +110,7 @@ function DepotForm() {
               </div>
               <div className="fr-col-12 fr-col-md-3">
                 <span className="fr-hint-text">Nombre d’analyses</span>
-                <strong>{totalAnalyses.toLocaleString('fr-FR')}</strong>
+                <strong>{parsedData.totalAnalyses.toLocaleString('fr-FR')}</strong>
               </div>
             </div>
             {parametreNames.length > 0 && (

@@ -15,117 +15,121 @@ import {
   ValeurCaracteristiqueRejet,
 } from './scenarioAssainissement';
 
-export function parseScenarioAssainissementXml(xmlInput: string): Promise<FctAssainissement> {
-  return new Promise((resolve, reject) => {
-    const parser = sax.parser(true, {
-      trim: true,
-      normalize: true,
-      xmlns: true,
+export async function parseScenarioAssainissementXml(
+  xmlInput: string | AsyncIterable<string>,
+): Promise<FctAssainissement> {
+  const parser = sax.parser(true, {
+    trim: true,
+    normalize: true,
+    xmlns: true,
+  });
+
+  const result: FctAssainissement = {
+    scenario: {} as Scenario,
+    ouvrages: [],
+    systemesCollecte: [],
+  };
+
+  let stack: any[] = [];
+  // Root context
+  let root: any = {};
+  stack.push(root);
+
+  parser.onopentag = (node: sax.QualifiedTag) => {
+    const tagName = node.local;
+    const newObj: any = {};
+
+    const parent = stack[stack.length - 1];
+
+    if (Array.isArray(parent)) {
+      parent.push(newObj);
+    } else {
+      if (parent[tagName]) {
+        if (!Array.isArray(parent[tagName])) {
+          parent[tagName] = [parent[tagName]];
+        }
+        parent[tagName].push(newObj);
+      } else {
+        parent[tagName] = newObj;
+      }
+    }
+
+    Object.defineProperty(newObj, '_name', {
+      value: tagName,
+      enumerable: false,
     });
 
-    const result: FctAssainissement = {
-      scenario: {} as Scenario,
-      ouvrages: [],
-      systemesCollecte: [],
-    };
+    stack.push(newObj);
+  };
 
-    let stack: any[] = [];
-    // Root context
-    let root: any = {};
-    stack.push(root);
+  parser.ontext = (text) => {
+    const current = stack[stack.length - 1];
+    if (current) {
+      if (!current._text) current._text = '';
+      current._text += text;
+    }
+  };
 
-    parser.onopentag = (node: sax.QualifiedTag) => {
-      const tagName = node.local;
-      const newObj: any = {};
+  parser.onclosetag = (tagName) => {
+    const current = stack.pop();
+    const name = current._name;
 
-      const parent = stack[stack.length - 1];
+    // Simplify object if it only has text
+    let finalValue = current;
+    const keys = Object.keys(current);
+    if (current._text && (keys.length === 0 || (keys.length === 1 && keys[0] === '_text'))) {
+      finalValue = current._text;
+    }
 
-      if (Array.isArray(parent)) {
-        parent.push(newObj);
+    // Update the parent reference to this new simplified value
+    const parent = stack[stack.length - 1];
+
+    if (finalValue !== current) {
+      // We need to swap it in the parent
+      if (Array.isArray(parent[name])) {
+        const arr = parent[name];
+        arr[arr.length - 1] = finalValue;
       } else {
-        if (parent[tagName]) {
-          if (!Array.isArray(parent[tagName])) {
-            parent[tagName] = [parent[tagName]];
-          }
-          parent[tagName].push(newObj);
-        } else {
-          parent[tagName] = newObj;
-        }
+        parent[name] = finalValue;
       }
+    }
 
-      Object.defineProperty(newObj, '_name', {
-        value: tagName,
-        enumerable: false,
-      });
-
-      stack.push(newObj);
-    };
-
-    parser.ontext = (text) => {
-      const current = stack[stack.length - 1];
-      if (current) {
-        if (!current._text) current._text = '';
-        current._text += text;
-      }
-    };
-
-    parser.onclosetag = (tagName) => {
-      const current = stack.pop();
-      const name = current._name;
-
-      // Simplify object if it only has text
-      let finalValue = current;
-      const keys = Object.keys(current);
-      if (current._text && (keys.length === 0 || (keys.length === 1 && keys[0] === '_text'))) {
-        finalValue = current._text;
-      }
-
-      // Update the parent reference to this new simplified value
-      const parent = stack[stack.length - 1];
-
-      if (finalValue !== current) {
-        // We need to swap it in the parent
-        if (Array.isArray(parent[name])) {
-          const arr = parent[name];
-          arr[arr.length - 1] = finalValue;
-        } else {
-          parent[name] = finalValue;
-        }
-      }
-
-      // Check if this was one of our target objects
-      if (name === SandreTags.Scenario) {
-        result.scenario = mapScenario(finalValue);
+    // Check if this was one of our target objects
+    if (name === SandreTags.Scenario) {
+      result.scenario = mapScenario(finalValue);
+      delete parent[name];
+    } else if (name === SandreTags.OuvrageDepollution) {
+      result.ouvrages.push(mapOuvrage(finalValue));
+      if (Array.isArray(parent[name])) {
+        const arr = parent[name];
+        arr.pop();
+      } else {
         delete parent[name];
-      } else if (name === SandreTags.OuvrageDepollution) {
-        result.ouvrages.push(mapOuvrage(finalValue));
-        if (Array.isArray(parent[name])) {
-          const arr = parent[name];
-          arr.pop();
-        } else {
-          delete parent[name];
-        }
-      } else if (name === SandreTags.SystemeCollecte) {
-        result.systemesCollecte.push(mapSystemeCollecte(finalValue));
-        if (Array.isArray(parent[name])) {
-          const arr = parent[name];
-          arr.pop();
-        } else {
-          delete parent[name];
-        }
       }
-    };
+    } else if (name === SandreTags.SystemeCollecte) {
+      result.systemesCollecte.push(mapSystemeCollecte(finalValue));
+      if (Array.isArray(parent[name])) {
+        const arr = parent[name];
+        arr.pop();
+      } else {
+        delete parent[name];
+      }
+    }
+  };
 
-    parser.onerror = (err) => {
-      reject(err);
-    };
+  parser.onerror = (err) => {
+    throw err;
+  };
 
-    parser.onend = () => {
-      resolve(result);
-    };
-
-    parser.write(xmlInput).close();
-  });
+  if (typeof xmlInput === 'string') {
+    parser.write(xmlInput);
+  } else {
+    for await (const chunk of xmlInput) {
+      parser.write(chunk);
+    }
+  }
+  parser.close();
+  return result;
 }
 
 interface ContactXmlElement {

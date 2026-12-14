@@ -1,9 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DepotStatus } from '@lib/dossier';
-import { parseScenarioAssainissementXml } from '@lib/parser';
 import { DepotUploadPage } from './DepotUpload';
 import { initializeUpload, uploadDepotFile, completeUpload, checkDroitsDeDepot } from '../api/depot';
 
@@ -14,17 +13,34 @@ vi.mock('../api/depot', () => ({
   checkDroitsDeDepot: vi.fn(),
 }));
 vi.mock('../api/referentiel', () => ({ fetchParametresFromCodes: vi.fn().mockResolvedValue([]) }));
-vi.mock('@lib/parser', () => ({
-  parseScenarioAssainissementXml: vi
-    .fn()
-    .mockResolvedValue({ scenario: {}, ouvrages: [{ cdOuvrageDepollution: '123' }] }),
-  checkScenarioCodeAndVersion: () => true,
-  isFluxQualifie: () => false,
-}));
+
+class AnalysisWorker {
+  onmessage!: (event: MessageEvent) => void;
+  terminate = vi.fn();
+
+  postMessage() {
+    queueMicrotask(() => {
+      this.send({
+        type: 'success',
+        result: {
+          scenario: {},
+          cdOuvrageDepollutionList: ['123'],
+          cdSystemeCollecteList: [],
+          params: [],
+          totalAnalyses: 0,
+          isFluxQualifie: false,
+        },
+      });
+    });
+  }
+
+  send(data: unknown) {
+    this.onmessage(new MessageEvent('message', { data }));
+  }
+}
 
 function selectFile(name = 'test.xml') {
   const file = new File(['<root/>'], name);
-  Object.assign(file, { text: async () => '<root/>' });
   fireEvent.change(screen.getByLabelText(/Sélectionner un fichier|Remplacer le fichier/), {
     target: { files: [file] },
   });
@@ -50,7 +66,13 @@ async function confirm() {
 }
 
 describe('Dépôt direct', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
   beforeEach(() => {
+    vi.stubGlobal('Worker', AnalysisWorker);
     vi.clearAllMocks();
     vi.mocked(checkDroitsDeDepot).mockResolvedValue({ authorized: true });
     vi.mocked(initializeUpload).mockResolvedValue({
@@ -77,7 +99,9 @@ describe('Dépôt direct', () => {
       }),
     );
     renderPage();
+    expect(screen.getByRole('progressbar', { name: /Analyse du fichier en cours/ })).toBeVisible();
     await screen.findByText('Droits de dépôt vérifiés');
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     expect(initializeUpload).not.toHaveBeenCalled();
     const button = await confirm();
     await screen.findByRole('status');
@@ -95,10 +119,31 @@ describe('Dépôt direct', () => {
     expect(screen.queryByText('test.xml')).not.toBeInTheDocument();
   });
 
+  it('reports progress and ignores late messages after replacement or cancellation', () => {
+    const workers: AnalysisWorker[] = [];
+    vi.spyOn(AnalysisWorker.prototype, 'postMessage').mockImplementation(function (this: AnalysisWorker) {
+      workers.push(this);
+      this.send({ type: 'progress', percent: workers.length * 25 });
+    });
+    renderPage();
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25');
+    selectFile();
+    expect(workers[0].terminate).toHaveBeenCalledOnce();
+    workers[0].send({ type: 'error' });
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50');
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(workers[1].terminate).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(checkDroitsDeDepot).not.toHaveBeenCalled();
+  });
+
   it('accepts a replacement after a parse error and clears the review on cancel', async () => {
-    vi.mocked(parseScenarioAssainissementXml).mockRejectedValueOnce(new Error('Invalid XML'));
+    vi.spyOn(AnalysisWorker.prototype, 'postMessage').mockImplementationOnce(function (this: AnalysisWorker) {
+      this.send({ type: 'error' });
+    });
     renderPage();
     await screen.findByText('Impossible de lire ce fichier');
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     const input = screen.getByLabelText('Remplacer le fichier');
     expect(checkDroitsDeDepot).not.toHaveBeenCalled();
     selectFile('corrected.XML');
@@ -128,6 +173,7 @@ describe('Dépôt direct', () => {
     await confirm();
     await screen.findByText('Le dépôt n’a pas pu être confirmé');
     selectFile();
+    expect(screen.getByRole('progressbar')).toBeVisible();
     await confirm();
     await screen.findByText('Votre dépôt a bien été enregistré');
     expect(initializeUpload).toHaveBeenCalledTimes(2);
