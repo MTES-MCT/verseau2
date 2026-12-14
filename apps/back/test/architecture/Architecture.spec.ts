@@ -7,6 +7,8 @@ import { ArchCondition } from 'arch-unit-ts/dist/arch-unit/lang/ArchCondition';
 import { ConditionEvents } from 'arch-unit-ts/dist/arch-unit/lang/ConditionEvents';
 import { SimpleConditionEvent } from 'arch-unit-ts/dist/arch-unit/lang/SimpleConditionEvent';
 import { classes, noClasses } from 'arch-unit-ts/dist/main';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { MatchingPattern } from './MatchingPattern';
 import { ControllerGuardParser } from './ControllerGuardParser';
 
@@ -14,6 +16,53 @@ describe('Architecture test', () => {
   const srcProject = new TypeScriptProject(RelativePath.of('src'), '**/*.spec.ts'); // Ignore tests files
 
   describe('Generic Application Rules', () => {
+    const modelFiles = ts.sys.readDirectory('src', [`.${MatchingPattern.MODEL_SUFFIX}`]);
+    const gatewayFiles = ts.sys.readDirectory('src', [`.${MatchingPattern.GATEWAY_SUFFIX}`]);
+
+    function parseSource(file: string) {
+      return ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest);
+    }
+
+    it.each(modelFiles)('%s may declare types, interfaces, enums, constants and functions', (file) => {
+      const source = parseSource(file);
+      const unexpected = source.statements.filter(
+        (statement) =>
+          !ts.isImportDeclaration(statement) &&
+          !ts.isExportDeclaration(statement) &&
+          !ts.isTypeAliasDeclaration(statement) &&
+          !ts.isInterfaceDeclaration(statement) &&
+          !ts.isEnumDeclaration(statement) &&
+          !ts.isFunctionDeclaration(statement) &&
+          !(ts.isVariableStatement(statement) && statement.declarationList.flags & ts.NodeFlags.Const),
+      );
+
+      expect(unexpected.map((statement) => statement.getText(source))).toEqual([]);
+    });
+
+    it.each(gatewayFiles)('%s should not implement functions or methods', (file) => {
+      const source = parseSource(file);
+      const functions: string[] = [];
+
+      function visit(node: ts.Node): void {
+        // ParametreGateway still implements the SANDRE mapping until it moves to a repository.
+        if (
+          file === 'src/referentiel/parametre/parametre.gateway.ts' &&
+          ts.isClassDeclaration(node) &&
+          node.name?.text === 'ParametreGateway'
+        ) {
+          return;
+        }
+        if (ts.isFunctionDeclaration(node) || (ts.isFunctionLike(node) && 'body' in node && node.body)) {
+          functions.push(node.getText(source));
+          return;
+        }
+        ts.forEachChild(node, visit);
+      }
+
+      visit(source);
+      expect(functions).toEqual([]);
+    });
+
     it('Repository should depend on gateway', () => {
       classes()
         .that()
