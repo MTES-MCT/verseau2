@@ -1,11 +1,19 @@
 import { checkScenarioCodeAndVersion, isFluxQualifie, parseScenarioAssainissementXml } from '@lib/parser';
 
-async function* readXml(file: File, onProgress: (percent: number) => void) {
+async function* readXml(file: File, onProgress: (percent: number) => void, mainThreadSignal?: AbortSignal) {
   const decoder = new TextDecoder();
   const chunkSize = 256 * 1024;
   let lastPercent = 0;
+  let lastYield = performance.now();
   for (let offset = 0; offset < file.size; offset += chunkSize) {
+    if (mainThreadSignal && performance.now() - lastYield >= 16) {
+      // Give rendering and cancellation a turn between synchronous SAX writes.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      mainThreadSignal.throwIfAborted();
+      lastYield = performance.now();
+    }
     const bytes = await file.slice(offset, offset + chunkSize).arrayBuffer();
+    mainThreadSignal?.throwIfAborted();
     yield decoder.decode(bytes, { stream: true });
 
     // The parser requests the next chunk only after processing the previous one.
@@ -18,8 +26,9 @@ async function* readXml(file: File, onProgress: (percent: number) => void) {
   yield decoder.decode();
 }
 
-export async function analyseFile(file: File, onProgress: (percent: number) => void) {
-  const parsed = await parseScenarioAssainissementXml(readXml(file, onProgress));
+export async function analyseFile(file: File, onProgress: (percent: number) => void, mainThreadSignal?: AbortSignal) {
+  const parsed = await parseScenarioAssainissementXml(readXml(file, onProgress, mainThreadSignal));
+  mainThreadSignal?.throwIfAborted();
   if (!parsed.scenario || !checkScenarioCodeAndVersion(parsed.scenario)) {
     throw new Error('Le fichier doit être un scénario FCT_ASSAIN version 3 ou 4');
   }

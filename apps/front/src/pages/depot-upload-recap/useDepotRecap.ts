@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { AnalysisMessage } from './analyseFile';
+import { startFileAnalysis } from './startFileAnalysis';
 import { initializeUpload, uploadDepotFile, completeUpload, type DepotUploadSession } from '../../api/depot';
 import { fetchParametresFromCodes } from '../../api/referentiel';
 import { useCheckDroitsDeDepot } from '../../hooks/useCheckDroitsDeDepot';
@@ -9,13 +10,8 @@ import { ApiError } from '../../api/apiError';
 export function useDepotRecap() {
   const [file, setFile] = useState<File | null>(null);
   const [analysis, setAnalysis] = useState<AnalysisMessage | null>(null);
-  const activeWorker = useRef<Worker | null>(null);
-  useEffect(() => stopAnalysis, []);
-
-  function stopAnalysis() {
-    activeWorker.current?.terminate();
-    activeWorker.current = null;
-  }
+  const cancelAnalysis = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelAnalysis.current?.(), []);
 
   const pendingUpload = useRef<{
     session: DepotUploadSession;
@@ -51,7 +47,8 @@ export function useDepotRecap() {
     }
     pendingUpload.current = null;
     uploadMutation.reset();
-    stopAnalysis();
+    cancelAnalysis.current?.();
+    cancelAnalysis.current = null;
     setFile(selected);
     if (!selected) {
       setAnalysis(null);
@@ -61,26 +58,7 @@ export function useDepotRecap() {
       setAnalysis({ type: 'error' });
       return;
     }
-    setAnalysis({ type: 'progress', percent: 0 });
-    try {
-      const worker = new Worker(new URL('./analysis.worker.ts', import.meta.url), { type: 'module' });
-      activeWorker.current = worker;
-      const receive = (message: AnalysisMessage) => {
-        if (activeWorker.current !== worker) {
-          return;
-        }
-        if (message.type !== 'progress') {
-          stopAnalysis();
-        }
-        setAnalysis(message);
-      };
-      worker.onmessage = ({ data }: MessageEvent<AnalysisMessage>) => receive(data);
-      worker.onerror = worker.onmessageerror = () => receive({ type: 'error' });
-      worker.postMessage(selected);
-    } catch {
-      stopAnalysis();
-      setAnalysis({ type: 'error' });
-    }
+    cancelAnalysis.current = startFileAnalysis(selected, setAnalysis);
   }
 
   const parsedData = analysis?.type === 'success' ? analysis.result : undefined;
