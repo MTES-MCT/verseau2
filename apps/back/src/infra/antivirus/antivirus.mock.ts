@@ -1,7 +1,6 @@
 import type { AntivirusGateway, AntivirusScanOutcome } from './antivirus.gateway';
 import type { Readable } from 'node:stream';
 
-/** DI/test override only. Never selected from environment configuration. */
 export class MockAntivirusGateway implements AntivirusGateway {
   async scanStream(stream: Readable, size: number, signal?: AbortSignal): Promise<AntivirusScanOutcome> {
     let bytes = 0;

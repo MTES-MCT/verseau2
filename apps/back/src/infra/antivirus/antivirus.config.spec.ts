@@ -4,11 +4,15 @@ import { Test } from '@nestjs/testing';
 import { validateEnv } from '../config/env.validation';
 import { isAntivirusBypassed, resolveAntivirusConfig } from './antivirus.config';
 import { AntivirusGateway } from './antivirus.gateway';
-import { AntivirusModule, createAntivirusGateway } from './antivirus.module';
+import { LoggerService } from '@shared/logger/logger.service';
+import { LoggerServiceMock } from '@shared/logger/logger.mock';
+import { AntivirusModule } from './antivirus.module';
+import { createAntivirusGateway } from './antivirus.factory';
 import { MockAntivirusGateway } from './antivirus.mock';
 import { antivirusScanResponseSchema } from '@lib/dossier';
 
 describe('Antivirus configuration and DI', () => {
+  const logger = new LoggerServiceMock();
   const host =
     'antivirus.ap-a71da13f-7c70-4c00-a644-eee8558d8053.pn-ad0fd6a1-d05e-40ea-bf63-c4f8a75a9d8c.private-network.internal';
   const env = {
@@ -53,7 +57,7 @@ describe('Antivirus configuration and DI', () => {
 
   it.each(['ANTIVIRUS_URL', 'ANTIVIRUS_TOKEN'])('requires production %s', (key) => {
     expect(() => validateEnv({ ...env, [key]: undefined })).toThrow();
-    expect(() => createAntivirusGateway(new ConfigService({ ...env, [key]: undefined }))).toThrow();
+    expect(() => createAntivirusGateway(new ConfigService({ ...env, [key]: undefined }), logger)).toThrow();
   });
 
   it.each(['', 'short', 'token\nwith-newline-12345678901234567890', 'token with-space-12345678901234567890'])(
@@ -67,10 +71,17 @@ describe('Antivirus configuration and DI', () => {
     expect(() => validateEnv({ ...env, ANTIVIRUS_TIMEOUT_MS: timeout })).toThrow();
   });
 
-  it.each(['mock', 'disabled', 'clean'])('rejects unsupported provider %s', (provider) => {
+  it.each(['true', 'false'])('rejects mock in production with bypass=%s', (bypass) => {
+    const settings = { ...env, ANTIVIRUS_PROVIDER: 'mock', ANTIVIRUS_BYPASS: bypass };
+    const message = 'ANTIVIRUS_PROVIDER=mock is forbidden in production';
+    expect(() => validateEnv(settings)).toThrow(message);
+    expect(() => createAntivirusGateway(new ConfigService(settings), logger)).toThrow(message);
+  });
+
+  it.each(['disabled', 'clean'])('rejects unsupported provider %s', (provider) => {
     expect(() => validateEnv({ ...env, ANTIVIRUS_PROVIDER: provider })).toThrow();
     expect(() =>
-      createAntivirusGateway(new ConfigService({ ...env, NODE_ENV: 'test', ANTIVIRUS_PROVIDER: provider })),
+      createAntivirusGateway(new ConfigService({ ...env, NODE_ENV: 'test', ANTIVIRUS_PROVIDER: provider }), logger),
     ).toThrow();
   });
 
@@ -83,7 +94,7 @@ describe('Antivirus configuration and DI', () => {
 
   it.each(['', '1', 'yes', 'TRUE', ' false ', true, false])('rejects ambiguous bypass value %s', (bypass) => {
     expect(() => validateEnv({ ...env, ANTIVIRUS_BYPASS: bypass })).toThrow('ANTIVIRUS_BYPASS');
-    expect(() => createAntivirusGateway(new ConfigService({ ...env, ANTIVIRUS_BYPASS: bypass }))).toThrow(
+    expect(() => createAntivirusGateway(new ConfigService({ ...env, ANTIVIRUS_BYPASS: bypass }), logger)).toThrow(
       'ANTIVIRUS_BYPASS',
     );
   });
@@ -91,7 +102,7 @@ describe('Antivirus configuration and DI', () => {
   it('allows an explicit production bypass without scanner settings, never returning fake clean evidence', async () => {
     const bypassEnv = { NODE_ENV: 'production', JWT_SECRET: env.JWT_SECRET, ANTIVIRUS_BYPASS: 'true' };
     expect(validateEnv(bypassEnv)).toBe(bypassEnv);
-    const gateway = createAntivirusGateway(new ConfigService(bypassEnv));
+    const gateway = createAntivirusGateway(new ConfigService(bypassEnv), logger);
     await expect(gateway.scanStream(Readable.from([Buffer.from('xml')]), 3)).resolves.toMatchObject({
       verdict: 'error',
     });
@@ -99,18 +110,25 @@ describe('Antivirus configuration and DI', () => {
   });
 
   it('allows an unrelated nonproduction app to boot without ever approving a scan', async () => {
-    const gateway = createAntivirusGateway(new ConfigService({ NODE_ENV: 'test' }));
+    const gateway = createAntivirusGateway(new ConfigService({ NODE_ENV: 'test' }), logger);
     await expect(gateway.scanStream(Readable.from([Buffer.from('xml')]), 3)).resolves.toMatchObject({
       verdict: 'error',
       retryable: false,
     });
   });
 
-  it('exposes the mockable token through the module without a configured real scanner', async () => {
+  it('selects the mock without scanner credentials and warns at startup', async () => {
+    const settings = { NODE_ENV: 'development', JWT_SECRET: env.JWT_SECRET, ANTIVIRUS_PROVIDER: 'mock' };
+    expect(validateEnv(settings)).toBe(settings);
+    const warn = jest.fn();
     const module = await Test.createTestingModule({ imports: [AntivirusModule] })
-      .overrideProvider(AntivirusGateway)
-      .useClass(MockAntivirusGateway)
+      .overrideProvider(ConfigService)
+      .useValue(new ConfigService(settings))
+      .overrideProvider(LoggerService)
+      .useValue({ warn })
       .compile();
+    expect(module.get(AntivirusGateway)).toBeInstanceOf(MockAntivirusGateway);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('ANTIVIRUS_PROVIDER=mock'), 'AntivirusFactory');
     const response = await module
       .get<AntivirusGateway>(AntivirusGateway)
       .scanStream(Readable.from([Buffer.from('xml')]), 3);

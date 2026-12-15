@@ -65,15 +65,27 @@ export function resolveAntivirusConfig(config: ConfigService): AntivirusHttpConf
   return { url: new URL('/scan', url).href, token, timeoutMs };
 }
 
+export function resolveAntivirusMode(config: ConfigService): 'http' | 'mock' | 'bypass' | 'unconfigured' {
+  const provider = config.get<unknown>('ANTIVIRUS_PROVIDER');
+  const production = config.get<string>('NODE_ENV') === 'production';
+  if (provider !== undefined && provider !== 'http' && provider !== 'mock') {
+    throw new Error('ANTIVIRUS_PROVIDER must be http or mock');
+  }
+  if (production && provider === 'mock') {
+    throw new Error('ANTIVIRUS_PROVIDER=mock is forbidden in production');
+  }
+  if (isAntivirusBypassed(config)) {
+    return 'bypass';
+  }
+  if (provider) {
+    return provider;
+  }
+  return production || config.get('ANTIVIRUS_URL') || config.get('ANTIVIRUS_TOKEN') ? 'http' : 'unconfigured';
+}
+
 export function validateAntivirusEnv(env: Record<string, unknown>): void {
-  const provider = env.ANTIVIRUS_PROVIDER;
-  if (provider !== undefined && provider !== 'http') {
-    throw new Error('ANTIVIRUS_PROVIDER must be http; mock adapters are only available through DI overrides');
-  }
-  if (isAntivirusBypassed(new ConfigService(env))) {
-    return;
-  }
-  if (env.NODE_ENV === 'production' || provider === 'http' || env.ANTIVIRUS_URL || env.ANTIVIRUS_TOKEN) {
-    resolveAntivirusConfig(new ConfigService(env));
+  const config = new ConfigService(env);
+  if (resolveAntivirusMode(config) === 'http') {
+    resolveAntivirusConfig(config);
   }
 }
