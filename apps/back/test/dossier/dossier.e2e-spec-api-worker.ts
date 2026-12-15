@@ -23,6 +23,7 @@ import type { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import cookieParser from 'cookie-parser';
 import type { PgBoss } from 'pg-boss';
+import { queueProvider } from '@infra/queue/queue.provider';
 
 import { DepotEntity } from '@dossier/depot/depot.entity';
 import {
@@ -220,6 +221,12 @@ describe('Dossier E2E - Real Queue Processing', () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [ApiModule, WorkerModule],
     })
+      .overrideProvider(PGBOSS)
+      .useFactory({
+        inject: queueProvider.inject,
+        factory: (config: ConfigService, logger: LoggerService) =>
+          queueProvider.useFactory(config, logger, { useListenNotify: true }),
+      })
       .overrideProvider(AntivirusGateway)
       .useClass(MockAntivirusGateway)
       .overrideProvider(S3_CLIENT)
@@ -250,10 +257,12 @@ describe('Dossier E2E - Real Queue Processing', () => {
 
     const pgboss = moduleFixture.get<PgBoss>(PGBOSS);
     const work: PgBoss['work'] = pgboss.work.bind(pgboss);
-    // Keep the real queue and handler registration with a shorter polling interval.
+    // NOTIFY wakes workers on commit. Keep a short fallback for retries and delayed jobs.
     jest
       .spyOn(pgboss, 'work')
-      .mockImplementation((name, options, handler) => work(name, { ...options, pollingIntervalSeconds: 0.5 }, handler));
+      .mockImplementation((name, options, handler) =>
+        work(name, { ...options, pollingIntervalSeconds: 0.5, notifyPollingIntervalSeconds: 0.5 }, handler),
+      );
 
     app = moduleFixture.createNestApplication({ logger: false });
     app.use(cookieParser());
