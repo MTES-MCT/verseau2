@@ -653,15 +653,16 @@ export class RoseauRepository implements RoseauGateway {
       .getRawMany<{
         scl_cdn: number;
         pmo_cdn: number;
-        pmo_no: string;
+        pmo_no: string | null;
         pmo_lb: string | null;
         localisation_globale: string | null;
       }>();
 
-    const pointsBySystemeCollecte: PointsMesureBySystemeCollecte = {};
+    const pointsBySystemeCollecte: PointsMesureBySystemeCollecte = Object.fromEntries(
+      systemeCollecteIds.map((id) => [id, []]),
+    );
     for (const row of rows) {
-      const points = (pointsBySystemeCollecte[row.scl_cdn] ??= []);
-      points.push({
+      pointsBySystemeCollecte[row.scl_cdn].push({
         pointMesureId: row.pmo_cdn,
         pointMesureNumero: row.pmo_no?.trim() ?? '',
         pointMesureLibelle: row.pmo_lb?.trim() ?? null,
