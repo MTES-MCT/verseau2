@@ -1,6 +1,7 @@
 import './monitoring/instrument.api';
 import { NestFactory } from '@nestjs/core';
 import { ApiModule } from './api/api.module';
+import { frontendStaticLogger } from './api/frontend/frontendStaticLogger.middleware';
 import { MigrationService } from './infra/database/migration.service';
 import cookieParser from 'cookie-parser';
 import { LoggerService } from '@shared/logger/logger.service';
@@ -12,6 +13,8 @@ async function bootstrapServer() {
   const app = await NestFactory.create<NestExpressApplication>(ApiModule, {
     logger,
   });
+
+  app.use(frontendStaticLogger(new LoggerService('FrontendStatic')));
 
   if (process.env.DISABLE_INDEXING === 'true') {
     app.use((_req: Request, res: Response, next: NextFunction) => {

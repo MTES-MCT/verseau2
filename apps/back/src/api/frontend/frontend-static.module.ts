@@ -13,7 +13,8 @@ const FRONT_DIST_PATH = join(process.cwd(), 'apps', 'front', 'dist');
     ServeStaticModule.forRoot({
       rootPath: FRONT_DIST_PATH,
       renderPath: '/{*wildcard}',
-      exclude: ['/api/{*wildcard}'],
+      // Après la recherche du fichier, ne pas servir index.html pour l'API ou un fichier manquant.
+      exclude: /^\/api(?:\/|$)|\.[^./]+\/?$/i,
     }),
   ],
 })
