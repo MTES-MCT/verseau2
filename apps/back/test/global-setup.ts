@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access */
-import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres } from './containers';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 
@@ -24,11 +24,7 @@ async function assertDockerAvailable(): Promise<void> {
 export default async function () {
   await assertDockerAvailable();
 
-  const postgresContainer = await new PostgreSqlContainer('postgres:16-alpine')
-    .withTmpFs({ '/var/lib/postgresql/data': 'rw,size=1g' })
-    .withSharedMemorySize(256 * 1024 * 1024)
-    .withCommand(['postgres', '-c', 'fsync=off', '-c', 'full_page_writes=off'])
-    .start();
+  const postgresContainer = await startPostgres();
 
   (global as any).__POSTGRES_CONTAINER__ = postgresContainer;
 

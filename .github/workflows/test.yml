@@ -102,7 +102,6 @@ jobs:
         run: |
           images=(
             postgres:16-alpine
-            testcontainers/ryuk:0.14.0
             adobe/s3mock:4.7.0
             bitnamilegacy/minio:2025.7.23-debian-12-r5
           )
@@ -139,7 +138,19 @@ jobs:
         # Always validate the frozen lockfile, even after an exact cache hit.
         run: pnpm install --frozen-lockfile
 
+      - name: Build back
+        if: matrix.workspace == 'back'
+        # Prepare fresh containers during compilation, scoped to this runner.
+        run: |
+          export JEST_CONTAINER_RUN="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "JEST_CONTAINER_RUN=$JEST_CONTAINER_RUN" >> "$GITHUB_ENV"
+          pnpm --filter back exec node -r ts-node/register/transpile-only test/containers.ts &
+          containers=$!
+          pnpm --filter back build
+          wait "$containers"
+
       - name: Build ${{ matrix.workspace }}
+        if: matrix.workspace != 'back'
         run: pnpm --filter ${{ matrix.workspace }} run --if-present build
 
       - name: Cache backend Jest transforms

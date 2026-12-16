@@ -1,6 +1,7 @@
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { S3Service } from '@infra/s3/s3.service';
-import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
+import type { StartedTestContainer } from 'testcontainers';
+import { startMinio } from './containers';
 
 // Adobe S3Mock does not validate presigned signatures; use MinIO for size enforcement.
 describe('Presigned S3 upload size enforcement', () => {
@@ -10,13 +11,7 @@ describe('Presigned S3 upload size enforcement', () => {
   const file = new File(['<é/>'], 'test.xml', { type: 'application/xml' });
 
   beforeAll(async () => {
-    container = await new GenericContainer('bitnamilegacy/minio:2025.7.23-debian-12-r5')
-      .withEnvironment({ MINIO_ROOT_USER: 'test-access', MINIO_ROOT_PASSWORD: 'test-secret' })
-      .withEntrypoint(['/opt/bitnami/minio/bin/minio'])
-      .withCommand(['server', '/tmp/data'])
-      .withExposedPorts(9000)
-      .withWaitStrategy(Wait.forHttp('/minio/health/ready', 9000))
-      .start();
+    container = await startMinio();
     client = new S3Client({
       endpoint: `http://${container.getHost()}:${container.getMappedPort(9000)}`,
       region: 'us-east-1',
