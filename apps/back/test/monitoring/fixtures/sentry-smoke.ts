@@ -105,10 +105,11 @@ async function main() {
   });
 
   try {
+    const polling = { pollingIntervalSeconds: 0.5 };
     for (let consumer = 0; consumer < 2; consumer++) {
       await queue.work<{ key: string; xml: string }>(
         queueName,
-        { batchSize: 1, includeMetadata: true },
+        { batchSize: 1, includeMetadata: true, ...polling },
         async ([job]) => {
           assert.ok(!('__sentry' in job.data), 'trace metadata must not reach processors');
           const scope = Sentry.getCurrentScope();

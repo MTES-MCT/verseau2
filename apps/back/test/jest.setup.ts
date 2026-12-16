@@ -1,5 +1,11 @@
 import { ConsoleLogger, Logger } from '@nestjs/common';
 
+// Jest uses the root testTimeout for every project in a combined run.
+declare const E2E_TEST_TIMEOUT_MS: number | undefined;
+if (typeof E2E_TEST_TIMEOUT_MS === 'number') {
+  jest.setTimeout(E2E_TEST_TIMEOUT_MS);
+}
+
 const noop = () => undefined;
 
 process.env.DOTENV_CONFIG_QUIET = 'true';

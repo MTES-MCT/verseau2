@@ -85,9 +85,9 @@ export async function waitForJobCompletion(
   dataSource: DataSource,
   queueName: QueueName,
   depotId: string,
-  options: { timeoutMs?: number; pollIntervalMs?: number } = {},
+  options: { timeoutMs?: number; pollIntervalMs?: number; onRetry?: () => void } = {},
 ): Promise<JobCompletionResult> {
-  const { timeoutMs = 30000, pollIntervalMs = 1000 } = options;
+  const { timeoutMs = 30000, pollIntervalMs = 25 } = options;
   const startTime = Date.now();
 
   while (Date.now() - startTime < timeoutMs) {
@@ -99,6 +99,9 @@ export async function waitForJobCompletion(
       }
       if (job.state === 'failed') {
         return { status: 'failed', job };
+      }
+      if (job.state === 'retry') {
+        options.onRetry?.();
       }
     }
 

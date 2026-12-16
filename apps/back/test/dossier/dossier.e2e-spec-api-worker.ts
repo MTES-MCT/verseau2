@@ -117,6 +117,7 @@ describe('Dossier E2E - Real Queue Processing', () => {
   let notificationMock: NotificationGatewayTestMock;
   let sandreService: SandreService;
   let testUserId: string;
+  let notifyScanRetry: () => void;
 
   // Test user data matching AuthenticationMockService.getMockUser()
   // itvRfa (SIRET) is required to pass DroitsDepotService.validateDroits()
@@ -258,11 +259,18 @@ describe('Dossier E2E - Real Queue Processing', () => {
     const pgboss = moduleFixture.get<PgBoss>(PGBOSS);
     const work: PgBoss['work'] = pgboss.work.bind(pgboss);
     // NOTIFY wakes workers on commit. Keep a short fallback for retries and delayed jobs.
-    jest
-      .spyOn(pgboss, 'work')
-      .mockImplementation((name, options, handler) =>
-        work(name, { ...options, pollingIntervalSeconds: 0.5, notifyPollingIntervalSeconds: 0.5 }, handler),
+    jest.spyOn(pgboss, 'work').mockImplementation(async (name, options, handler) => {
+      const id = await work(
+        name,
+        { ...options, pollingIntervalSeconds: 0.5, notifyPollingIntervalSeconds: 0.5 },
+        handler,
       );
+      if (name === String(QueueName.antivirus_scan)) {
+        // A retry updates the existing row, so there is no INSERT notification.
+        notifyScanRetry = () => pgboss.notifyWorker(id);
+      }
+      return id;
+    });
 
     app = moduleFixture.createNestApplication({ logger: false });
     app.use(cookieParser());
@@ -332,7 +340,7 @@ describe('Dossier E2E - Real Queue Processing', () => {
         scanSpy.mockRestore();
         downloadSpy.mockRestore();
       }
-      await waitForJobCompletion(dataSource, QueueName.process_file, depotId, { timeoutMs: 6000, pollIntervalMs: 100 });
+      await waitForJobCompletion(dataSource, QueueName.process_file, depotId, { timeoutMs: 6000 });
       expect(await dataSource.getRepository(AntivirusAnalysisEntity).findOneBy({ depotId })).toMatchObject({
         status: 'clean',
       });
@@ -348,7 +356,6 @@ describe('Dossier E2E - Real Queue Processing', () => {
         const depotId = await uploadXmlDepot(validXmlWithRights, 'infected.xml');
         await waitForJobCompletion(dataSource, QueueName.antivirus_scan, depotId, {
           timeoutMs: 6000,
-          pollIntervalMs: 100,
         });
         expect(await findDepotOrFail(depotId)).toMatchObject({
           status: DepotStatus.REJETE,
@@ -398,7 +405,7 @@ describe('Dossier E2E - Real Queue Processing', () => {
           });
           const result = await waitForJobCompletion(dataSource, QueueName.antivirus_scan, depot.id, {
             timeoutMs: 10000,
-            pollIntervalMs: 100,
+            onRetry: notifyScanRetry,
           });
           expect(result.status).toBe(expectedJobStatus);
           expect(scan).toHaveBeenCalledTimes(4);
@@ -456,7 +463,7 @@ describe('Dossier E2E - Real Queue Processing', () => {
         await queue.send(QueueName.antivirus_scan, job, { retryLimit: 1, retryDelay: 0, retryBackoff: false });
         await waitForJobCompletion(dataSource, QueueName.antivirus_scan, depot.id, {
           timeoutMs: 6000,
-          pollIntervalMs: 100,
+          onRetry: notifyScanRetry,
         });
         expect(scanSpy).toHaveBeenCalledTimes(2);
         expect(await getJobsForDepot(dataSource, QueueName.process_file, depot.id)).toHaveLength(1);
@@ -465,7 +472,6 @@ describe('Dossier E2E - Real Queue Processing', () => {
       }
       await waitForJobCompletion(dataSource, QueueName.process_file, depot.id, {
         timeoutMs: 6000,
-        pollIntervalMs: 100,
       });
     }, 15000);
 
@@ -497,7 +503,6 @@ describe('Dossier E2E - Real Queue Processing', () => {
         const depotId = await uploadXmlDepot(xmlContent, filename);
         const sftpResult = await waitForJobCompletion(dataSource, QueueName.send_to_sftp, depotId, {
           timeoutMs: 10000,
-          pollIntervalMs: 200,
         });
         expect(sftpResult.status).toBe('completed');
         expect((await findDepotOrFail(depotId)).step).toBe(DepotStep.SFTP_COMPLETED);
@@ -536,7 +541,6 @@ describe('Dossier E2E - Real Queue Processing', () => {
         const depotId = await uploadXmlDepot(xmlContent, filename);
         const result = await waitForJobCompletion(dataSource, QueueName.send_to_sftp, depotId, {
           timeoutMs: 10000,
-          pollIntervalMs: 200,
         });
 
         expect(result.status).toBe('completed');
@@ -617,7 +621,6 @@ describe('Dossier E2E - Real Queue Processing', () => {
       // Wait for process_file to complete
       await waitForJobCompletion(dataSource, QueueName.process_file, depotId, {
         timeoutMs: 6000,
-        pollIntervalMs: 200,
       });
 
       const metierJobs = await getJobsForDepot(dataSource, QueueName.controle_metier, depotId);
@@ -643,7 +646,6 @@ describe('Dossier E2E - Real Queue Processing', () => {
       // Wait for process_file to complete
       await waitForJobCompletion(dataSource, QueueName.process_file, depotId, {
         timeoutMs: 6000,
-        pollIntervalMs: 200,
       });
 
       // Sequential flow: FileProcessor dispatches only the business control job
@@ -655,7 +657,6 @@ describe('Dossier E2E - Real Queue Processing', () => {
       // Wait for the business control job to complete
       const metierResult = await waitForJobCompletion(dataSource, QueueName.controle_metier, depotId, {
         timeoutMs: 10000,
-        pollIntervalMs: 200,
       });
       expect(metierResult.status).toBe('completed');
 
@@ -664,7 +665,6 @@ describe('Dossier E2E - Real Queue Processing', () => {
       // control is never dispatched.
       const diffusionRapportResult = await waitForJobCompletion(dataSource, QueueName.diffusion_rapport, depotId, {
         timeoutMs: 10000,
-        pollIntervalMs: 200,
       });
       expect(diffusionRapportResult.status).toBe('completed');
       expect(diffusionRapportResult.job?.data).toMatchObject({
@@ -798,14 +798,12 @@ describe('Dossier E2E - Real Queue Processing', () => {
 
           const processJob = await waitForJobCompletion(dataSource, QueueName.process_file, depotId, {
             timeoutMs: 6000,
-            pollIntervalMs: 200,
           });
           expect(processJob.status).toBe('completed');
           await expect(findDepotOrFail(depotId)).resolves.toMatchObject({ error: null });
 
           const controlJob = await waitForJobCompletion(dataSource, QueueName.controle_metier, depotId, {
             timeoutMs: 10000,
-            pollIntervalMs: 200,
           });
           expect(controlJob.status).toBe('completed');
 
@@ -851,7 +849,6 @@ describe('Dossier E2E - Real Queue Processing', () => {
           const followUpQueue = rejected ? QueueName.diffusion_rapport : QueueName.send_to_sftp;
           const followUp = await waitForJobCompletion(dataSource, followUpQueue, depotId, {
             timeoutMs: 10000,
-            pollIntervalMs: 200,
           });
           expect(followUp.status).toBe('completed');
           await expect(findDepotOrFail(depotId)).resolves.toMatchObject({
@@ -883,31 +880,26 @@ describe('Dossier E2E - Real Queue Processing', () => {
 
       await waitForJobCompletion(dataSource, QueueName.process_file, depotId, {
         timeoutMs: 6000,
-        pollIntervalMs: 200,
       });
 
       // Sequential flow: business control completes first, then dispatches the SANDRE control
       const metierResult = await waitForJobCompletion(dataSource, QueueName.controle_metier, depotId, {
         timeoutMs: 10000,
-        pollIntervalMs: 200,
       });
       expect(metierResult.status).toBe('completed');
 
       const sandreUploadResult = await waitForJobCompletion(dataSource, QueueName.controle_sandre_upload, depotId, {
         timeoutMs: 10000,
-        pollIntervalMs: 200,
       });
       expect(sandreUploadResult.status).toBe('completed');
 
       const sandrePollResult = await waitForJobCompletion(dataSource, QueueName.controle_sandre_poll, depotId, {
         timeoutMs: 10000,
-        pollIntervalMs: 200,
       });
       expect(sandrePollResult.status).toBe('completed');
 
       const diffusionRapportResult = await waitForJobCompletion(dataSource, QueueName.diffusion_rapport, depotId, {
         timeoutMs: 10000,
-        pollIntervalMs: 200,
       });
 
       expect(diffusionRapportResult.status).toBe('completed');
@@ -993,14 +985,12 @@ describe('Dossier E2E - Real Queue Processing', () => {
         depotId,
         {
           timeoutMs: 10000,
-          pollIntervalMs: 200,
         },
       );
       expect(processAfterMasaResult.status).toBe('completed');
 
       const diffusionRapportResult = await waitForJobCompletion(dataSource, QueueName.diffusion_rapport, depotId, {
         timeoutMs: 10000,
-        pollIntervalMs: 200,
       });
       expect(diffusionRapportResult.status).toBe('completed');
       expect(diffusionRapportResult.job?.data).toMatchObject({
@@ -1055,7 +1045,6 @@ describe('Dossier E2E - Real Queue Processing', () => {
 
       const processFileResult = await waitForJobCompletion(dataSource, QueueName.process_file, depotId, {
         timeoutMs: 6000,
-        pollIntervalMs: 200,
       });
 
       expect(jobId).toBeTruthy();
@@ -1079,7 +1068,6 @@ describe('Dossier E2E - Real Queue Processing', () => {
 
       const controleMetierResult = await waitForJobCompletion(dataSource, QueueName.controle_metier, depotId, {
         timeoutMs: 6000,
-        pollIntervalMs: 200,
       });
 
       expect(jobId).toBeTruthy();
@@ -1104,7 +1092,6 @@ describe('Dossier E2E - Real Queue Processing', () => {
 
       const sandrePollResult = await waitForJobCompletion(dataSource, QueueName.controle_sandre_poll, depotId, {
         timeoutMs: 6000,
-        pollIntervalMs: 200,
       });
 
       expect(jobId).toBeTruthy();
