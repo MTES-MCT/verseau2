@@ -111,36 +111,21 @@ export async function waitForJobCompletion(
   return { status: 'timeout' };
 }
 
-/**
- * Wait for all active jobs in a queue to be processed.
- */
-export async function waitForQueueDrain(
-  dataSource: DataSource,
-  queueName: QueueName,
-  options: { timeoutMs?: number; pollIntervalMs?: number } = {},
-): Promise<void> {
-  const { timeoutMs = 30000, pollIntervalMs = 100 } = options;
-  const startTime = Date.now();
-
-  while (Date.now() - startTime < timeoutMs) {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    const result = await dataSource.query(
-      `SELECT COUNT(*) as count 
-       FROM pgboss.job 
-       WHERE name = $1 AND state IN ('created', 'retry', 'active')`,
-      [queueName],
-    );
-
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
-    const count = parseInt(result[0]?.count ?? '0', 10);
-    if (count === 0) {
-      return;
-    }
-
-    await sleep(pollIntervalMs);
-  }
-
-  throw new Error(`Timeout waiting for queue ${queueName} to drain (waited ${timeoutMs}ms)`);
+export async function waitForAllJobsToSettle(dataSource: DataSource): Promise<void> {
+  // Check all queues together, excluding upload expiry checks scheduled for later.
+  await waitFor(
+    async () => {
+      const pending = await dataSource.query<{ id: string }[]>(
+        `SELECT id FROM pgboss.job
+         WHERE name = ANY($1) AND state IN ('created', 'retry', 'active')
+           AND NOT (name = $2 AND state = 'created' AND start_after > now())
+         LIMIT 1`,
+        [Object.values(QueueName), QueueName.cleanup_depot_upload],
+      );
+      return pending.length === 0;
+    },
+    { timeoutMs: 10000, pollIntervalMs: 25, message: 'Waiting for application jobs to settle' },
+  );
 }
 
 /**

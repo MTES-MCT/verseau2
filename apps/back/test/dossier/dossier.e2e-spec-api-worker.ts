@@ -73,7 +73,7 @@ import {
   seedVSteuSclItv,
   seedOrionRoleForPrincipal,
 } from '../userWithDroitsDataset.helper';
-import { waitForJobCompletion, waitFor, getJobsForDepot } from '../mock/queueTestHelper';
+import { getJobsForDepot, waitFor, waitForAllJobsToSettle, waitForJobCompletion } from '../mock/queueTestHelper';
 
 // Import shared mocks for infrastructure dependencies
 import {
@@ -309,6 +309,10 @@ describe('Dossier E2E - Real Queue Processing', () => {
       itvCdn: TEST_USER.itvCdn,
       isExpertNational: false,
     });
+  });
+
+  afterEach(async () => {
+    await waitForAllJobsToSettle(dataSource);
   });
 
   afterAll(async () => {
