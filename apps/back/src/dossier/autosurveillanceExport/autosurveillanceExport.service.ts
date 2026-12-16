@@ -91,7 +91,8 @@ export class AutosurveillanceExportService {
     if (status !== 'ready' || !file) {
       throw new ConflictException('Le fichier d’export n’est pas disponible.');
     }
-    return { stream: await this.s3.downloadStream(file.objectKey, signal), filename: file.filename, type: file.type };
+    const { stream } = await this.s3.downloadStream(file.objectKey, signal);
+    return { stream, filename: file.filename, type: file.type };
   }
 
   private async findAccessibleJob(req: CustomRequest, exportId: string) {

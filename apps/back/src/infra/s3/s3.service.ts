@@ -92,7 +92,7 @@ export class S3Service implements S3 {
   }
 
   async download(key: string): Promise<Buffer> {
-    const stream = await this.downloadStream(key);
+    const { stream } = await this.downloadStream(key);
     const chunks: Uint8Array[] = [];
     for await (const chunk of stream) {
       chunks.push(Buffer.isBuffer(chunk) ? chunk : new Uint8Array(chunk));
@@ -100,21 +100,22 @@ export class S3Service implements S3 {
     return Buffer.concat(chunks);
   }
 
-  async downloadStream(key: string, signal?: AbortSignal): Promise<Readable> {
-    const command = new GetObjectCommand({
-      Bucket: this.bucket,
-      Key: key,
+  async downloadStream(key: string, signal?: AbortSignal): Promise<{ stream: Readable; size: number }> {
+    const response = await this.s3Client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
+      abortSignal: signal,
     });
-
-    const response = await this.s3Client.send(command, { abortSignal: signal });
-
-    if (!response.Body) {
-      throw new Error(`Object not found: ${key}`);
-    }
-
     if (!(response.Body instanceof Readable)) {
       throw new Error('Unexpected response body type');
     }
-    return response.Body;
+    const stream = response.Body;
+    const size = response.ContentLength;
+    if (size === undefined || !Number.isSafeInteger(size) || size < 0) {
+      stream.destroy();
+      throw new Error('Missing or invalid S3 content length');
+    }
+    if (signal) {
+      addAbortSignal(signal, stream);
+    }
+    return { stream, size };
   }
 }

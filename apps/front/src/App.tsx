@@ -3,7 +3,6 @@ import { Dashboard } from './pages/Dashboard';
 import { ConformiteDashboard } from './pages/conformite/ConformiteDashboard';
 import { ControlePage } from './pages/Controle';
 import { DepotUploadPage } from './pages/DepotUpload';
-import { DepotUploadRecapPage } from './pages/DepotUploadRecap';
 import { DepotDownloadPage } from './pages/DepotDownload';
 import { DepotDetailsPage } from './pages/DepotDetails';
 import { ReferentielPointsMesurePage } from './pages/ReferentielPointsMesure';
@@ -134,14 +133,6 @@ function App() {
               element={
                 <ProtectedRoute>
                   <DepotDetailsPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path={AppRoutes.DEPOT_UPLOAD_RECAP}
-              element={
-                <ProtectedRoute>
-                  <DepotUploadRecapPage />
                 </ProtectedRoute>
               }
             />

@@ -1,4 +1,5 @@
-import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
+import type { StartedTestContainer } from 'testcontainers';
+import { startS3Mock } from './containers';
 import { ConfigService } from '@nestjs/config';
 import { S3Client } from '@aws-sdk/client-s3';
 import { createHash } from 'node:crypto';
@@ -12,10 +13,7 @@ describe('Direct S3 upload protocol', () => {
   let s3: S3Service;
 
   beforeAll(async () => {
-    container = await new GenericContainer('adobe/s3mock:4.7.0')
-      .withExposedPorts(9090)
-      .withWaitStrategy(Wait.forHttp('/favicon.ico', 9090))
-      .start();
+    container = await startS3Mock();
     client = new S3Client({
       endpoint: `http://${container.getHost()}:${container.getMappedPort(9090)}`,
       region: 'us-east-1',
@@ -74,7 +72,7 @@ describe('Direct S3 upload protocol', () => {
 
     expect(await s3.head(key)).toMatchObject({ size: first.length + last.length, contentType: 'application/xml' });
     const hash = createHash('sha256');
-    const stored = await s3.downloadStream(key, signal);
+    const { stream: stored } = await s3.downloadStream(key, signal);
     for await (const chunk of stored as AsyncIterable<Buffer>) {
       hash.update(chunk);
     }

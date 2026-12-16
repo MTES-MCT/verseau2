@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { DepotRepository } from '@dossier/depot/depot.repository';
 import { DepotGateway } from '@dossier/depot/depot.gateway';
 import { DepotEntity } from '@dossier/depot/depot.entity';
+import { AntivirusAnalysisEntity } from '@dossier/depot/antivirusAnalysis.entity';
 import { DepotStep, DepotStatus, EtapeMetier } from '@lib/dossier';
 import { DepotError } from '@dossier/depot/depotError';
 import { UserEntity } from '@user/user.entity';
@@ -14,24 +15,16 @@ import { startPostgresContainer, stopPostgresContainer, getPostgresConnectionUri
 describe('DepotRepository - Step History Integration Tests', () => {
   let depotGateway: DepotGateway;
   let dataSource: DataSource;
-  let postgresUri: string;
+  let module: TestingModule;
 
   beforeAll(async () => {
     await startPostgresContainer();
-    postgresUri = getPostgresConnectionUri();
-  }, 60_000);
-
-  afterAll(async () => {
-    await stopPostgresContainer();
-  });
-
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
+    module = await Test.createTestingModule({
       imports: [
         TypeOrmModule.forRoot({
           type: 'postgres',
-          url: postgresUri,
-          entities: [DepotEntity, UserEntity, ControleEntity, MasaEntity],
+          url: getPostgresConnectionUri(),
+          entities: [DepotEntity, AntivirusAnalysisEntity, UserEntity, ControleEntity, MasaEntity],
           synchronize: true,
         }),
         TypeOrmModule.forFeature([DepotEntity]),
@@ -45,7 +38,11 @@ describe('DepotRepository - Step History Integration Tests', () => {
 
   afterEach(async () => {
     await dataSource.query('TRUNCATE TABLE depot CASCADE');
-    await dataSource.destroy();
+  });
+
+  afterAll(async () => {
+    await module?.close();
+    await stopPostgresContainer();
   });
 
   describe('updateDepot with step changes', () => {

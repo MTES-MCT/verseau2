@@ -1,8 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access */
-import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { startPostgres } from './containers';
 import { exec } from 'child_process';
-import * as fs from 'fs';
-import * as path from 'path';
 import { promisify } from 'util';
 
 const execAsync = promisify(exec);
@@ -26,16 +24,10 @@ async function assertDockerAvailable(): Promise<void> {
 export default async function () {
   await assertDockerAvailable();
 
-  const postgresContainer = await new PostgreSqlContainer('postgres:16-alpine')
-    .withSharedMemorySize(256 * 1024 * 1024)
-    .withCommand(['postgres', '-c', 'fsync=off', '-c', 'full_page_writes=off'])
-    .start();
+  const postgresContainer = await startPostgres();
 
   (global as any).__POSTGRES_CONTAINER__ = postgresContainer;
 
-  const envConfig = {
-    uri: postgresContainer.getConnectionUri(),
-  };
-
-  fs.writeFileSync(path.join(__dirname, 'test-env.json'), JSON.stringify(envConfig));
+  // Both E2E projects share this setup. Only this Jest run's workers inherit the URI.
+  process.env.JEST_POSTGRES_URI = postgresContainer.getConnectionUri();
 }

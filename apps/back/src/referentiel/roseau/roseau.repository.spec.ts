@@ -51,7 +51,7 @@ describe('RoseauRepository', () => {
       pmoRepository.createQueryBuilder.mockReturnValue(queryBuilder);
       const repository = createRoseauRepository(createMock<Repository<SteuEntity>>(), pmoRepository);
 
-      await expect(repository.findPointsMesureBySystemesCollecte([501, 502])).resolves.toEqual({
+      await expect(repository.findPointsMesureBySystemesCollecte([501, 502, 503])).resolves.toEqual({
         '501': [
           {
             pointMesureId: 9001,
@@ -74,10 +74,11 @@ describe('RoseauRepository', () => {
             pointMesureLocalisationGlobale: null,
           },
         ],
+        '503': [],
       });
       expect(queryBuilder.addSelect).toHaveBeenCalledWith('scl.scl_cdn', 'scl_cdn');
       expect(queryBuilder.where).toHaveBeenCalledWith('scl.scl_cdn IN (:...systemeCollecteIds)', {
-        systemeCollecteIds: [501, 502],
+        systemeCollecteIds: [501, 502, 503],
       });
     });
 
@@ -89,7 +90,7 @@ describe('RoseauRepository', () => {
       expect(pmoRepository.createQueryBuilder).not.toHaveBeenCalled();
     });
 
-    it('returns an empty object when no measurement points are found', async () => {
+    it('returns an empty list for each requested system when no measurement points are found', async () => {
       const queryBuilder = createMock<SelectQueryBuilder<PmoEntity>>();
       queryBuilder.select.mockReturnThis();
       queryBuilder.addSelect.mockReturnThis();
@@ -102,7 +103,7 @@ describe('RoseauRepository', () => {
       pmoRepository.createQueryBuilder.mockReturnValue(queryBuilder);
       const repository = createRoseauRepository(createMock<Repository<SteuEntity>>(), pmoRepository);
 
-      await expect(repository.findPointsMesureBySystemesCollecte([501])).resolves.toEqual({});
+      await expect(repository.findPointsMesureBySystemesCollecte([501, 502])).resolves.toEqual({ '501': [], '502': [] });
     });
   });
 

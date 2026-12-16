@@ -2,6 +2,8 @@ import { ConfigService } from '@nestjs/config';
 import { PgBoss, type Queue as PgBossQueue, type QueueOptions } from 'pg-boss';
 import { PGBOSS, QueueName, resolveQueueName } from './queue';
 import { LoggerService } from '@shared/logger/logger.service';
+import { antivirusScanOptions } from './antivirusScanOptions';
+import { processFileOptions } from './processFileOptions';
 import { getQueueErrorDetails } from './queueErrorDetails';
 
 const PGBOSS_POOL_MAX_ENV = 'PGBOSS_POOL_MAX';
@@ -38,6 +40,8 @@ export function resolvePgBossConnectionTimeoutMillis(configService: ConfigServic
 }
 
 const queueOptions: Partial<Record<QueueName, QueueOptions>> = {
+  [QueueName.antivirus_scan]: antivirusScanOptions(),
+  [QueueName.process_file]: processFileOptions(),
   [QueueName.controle_sandre_upload]: {
     expireInSeconds: 120, // 2 minutes
     retryLimit: 2,
@@ -58,7 +62,7 @@ const queueOptions: Partial<Record<QueueName, QueueOptions>> = {
 /**
  * Create and initialize all required queues
  */
-async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: string): Promise<void> {
+async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: string, notify = false): Promise<void> {
   const failureQueue = QueueName.finalize_export_xml_failure;
   const exportProcessingOptions = {
     deadLetter: resolveQueueName(failureQueue, prefix),
@@ -74,10 +78,15 @@ async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: st
         queueName === QueueName.start_export_xml || queueName === QueueName.poll_export_xml
           ? exportProcessingOptions
           : queueOptions[queueName];
-      await boss.createQueue(resolvedName, options);
+      await boss.createQueue(resolvedName, notify ? { ...options, notify: true } : options);
 
-      if (options) {
-        await boss.updateQueue(resolvedName, options);
+      // Omitting deadLetter on update preserves the setting on an existing queue.
+      const updates =
+        queueName === QueueName.process_file || queueName === QueueName.antivirus_scan
+          ? { ...options, deadLetter: null }
+          : options;
+      if (updates) {
+        await boss.updateQueue(resolvedName, updates);
       }
 
       logger.log(`Queue "${resolvedName}" initialized`);
@@ -98,7 +107,7 @@ async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: st
 export const queueProvider = {
   provide: PGBOSS,
   inject: [ConfigService, LoggerService],
-  useFactory: async (configService: ConfigService, logger: LoggerService) => {
+  useFactory: async (configService: ConfigService, logger: LoggerService, { useListenNotify = false } = {}) => {
     logger.setContext('QueueModule');
     const connectionString = configService.getOrThrow<string>('DATABASE_URL');
     const prefix = configService.get<string>('QUEUE_PREFIX');
@@ -111,7 +120,7 @@ export const queueProvider = {
 
     logger.log(`PgBoss pool configured: max ${poolMax}, connection timeout ${connectionTimeoutMillis} ms`);
 
-    const boss = new PgBoss({ connectionString, max: poolMax, connectionTimeoutMillis });
+    const boss = new PgBoss({ connectionString, max: poolMax, connectionTimeoutMillis, useListenNotify });
 
     // Error handler for pg-boss background operations
     boss.on('error', (error) => {
@@ -122,7 +131,7 @@ export const queueProvider = {
     logger.log('PgBoss started');
 
     // Initialize all queues and fail-fast if any fail
-    await initializeQueues(boss, logger, prefix);
+    await initializeQueues(boss, logger, prefix, useListenNotify);
 
     // Log effective queue configuration from database
     for (const queueName of Object.values(QueueName)) {

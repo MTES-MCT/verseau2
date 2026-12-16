@@ -20,8 +20,12 @@ export function useRapportAndXmlDownload(isAdmin = false) {
     }
   };
 
-  const handleDownloadXml = async (depotId: string, fileName?: string) => {
+  const handleDownloadXml = async (depotId: string, fileName?: string, canDownloadXml = false) => {
     setDownloadError(null);
+    if (!canDownloadXml) {
+      setDownloadError('Fichier XML indisponible : contrôle antivirus non validé.');
+      return;
+    }
     try {
       setDownloadingXmlId(depotId);
       const blob = isAdmin ? await downloadAdminXml(depotId) : await downloadXml(depotId);

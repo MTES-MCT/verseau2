@@ -12,7 +12,7 @@ import type { Agent } from '@masa/masa.dto';
 import type { MasaProvider } from '@masa/masa.provider';
 import { createMock, DeepMocked } from '@golevelup/ts-jest';
 import { createHash } from 'node:crypto';
-import { Readable } from 'node:stream';
+import { addAbortSignal, Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 // ============= Infrastructure Mocks =============
 
@@ -73,8 +73,22 @@ export class S3TestMock implements S3 {
     await this.upload(key, await buffer(stream), contentType);
   }
 
-  async downloadStream(key: string): Promise<Readable> {
-    return Readable.from([await this.download(key)]);
+  downloadStream(key: string, signal?: AbortSignal): Promise<{ stream: Readable; size: number }> {
+    const file = this.files.get(key);
+    if (!file) {
+      return Promise.reject(new Error(`File not found in S3Mock: ${key}`));
+    }
+    const stream = Readable.from(
+      (function* () {
+        for (let offset = 0; offset < file.length; offset += 64 * 1024) {
+          yield file.subarray(offset, offset + 64 * 1024);
+        }
+      })(),
+    );
+    if (signal) {
+      addAbortSignal(signal, stream);
+    }
+    return Promise.resolve({ stream, size: file.length });
   }
 
   /**
@@ -384,13 +398,13 @@ export class ConfigServiceTestMock {
     };
   }
 
-  get(key: string): string | null {
-    return this.configValues[key] ?? null;
+  get(key: string): string | null | undefined {
+    return this.configValues[key];
   }
 
   getOrThrow(key: string): string {
     const val = this.get(key);
-    if (val === null) {
+    if (val === undefined || val === null) {
       throw new Error(`Config key ${key} missing`);
     }
     return val;

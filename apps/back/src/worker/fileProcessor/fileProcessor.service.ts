@@ -9,7 +9,7 @@ import { DroitsDepotService } from '@dossier/depot/droitsDepot.service';
 import { UserService } from '@user/user.service';
 import { S3 } from '@infra/s3/s3';
 import { parseScenarioAssainissementXml, isFluxQualifie, FctAssainissement } from '@lib/parser';
-import { DepotStep, DepotStatus, EtapeMetier, ControleSandreStatus, ControleStatus } from '@lib/dossier';
+import { DepotStep, DepotStatus } from '@lib/dossier';
 import { DepotRightsException } from '@dossier/depot/depotError';
 import { AsyncTask } from '@worker/asyncTask';
 
@@ -27,13 +27,9 @@ export class FileProcessorService implements AsyncTask<FichierDeDepot> {
   }
 
   async process(fichierDeDepot: FichierDeDepot) {
-    await this.depotService.update(fichierDeDepot.depotId, {
-      status: DepotStatus.EN_COURS_DE_TRAITEMENT,
-      step: DepotStep.CONTROLE_IN_PROGRESS,
-      etapeMetier: EtapeMetier.CONTROLE_REFERENTIEL,
-      controleStatus: ControleStatus.PENDING,
-      controleSandreStatus: ControleSandreStatus.PENDING,
-    });
+    if (!(await this.depotService.startFileProcessing(fichierDeDepot.depotId, fichierDeDepot.filePath))) {
+      return;
+    }
 
     try {
       this.logger.log(`Depot ${fichierDeDepot.depotId} - Downloading file from S3`);
