@@ -31,7 +31,7 @@ export class VerseauExportClient implements VerseauExportProvider {
     form: ExportForm,
     signal?: AbortSignal,
   ): Promise<ExportSubmissionOutcome> {
-    const { response } = await this.request(EXPORT_PATH, {
+    const { response } = await this.request('submit', exportId, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal,
@@ -39,7 +39,7 @@ export class VerseauExportClient implements VerseauExportProvider {
     });
 
     if (response.status === 400 || response.status === 422) {
-      this.logger.warn(SUBMIT_REJECTED_MESSAGE, await this.readRejection('submit', exportId, response));
+      await this.logRejection('submit', exportId, response, SUBMIT_REJECTED_MESSAGE);
       return 'rejected';
     }
 
@@ -52,7 +52,7 @@ export class VerseauExportClient implements VerseauExportProvider {
   }
 
   async getStatus(exportId: string, signal?: AbortSignal): Promise<ExportStatus> {
-    const { response, timeout } = await this.request(`${EXPORT_PATH}/${exportId}/status`, {
+    const { response, timeout } = await this.request('status', exportId, {
       headers: { Accept: 'application/json' },
       signal,
     });
@@ -72,7 +72,8 @@ export class VerseauExportClient implements VerseauExportProvider {
 
   async download(exportId: string, signal: AbortSignal): Promise<ExportFile> {
     const { response } = await this.request(
-      `${EXPORT_PATH}/${exportId}/file`,
+      'file',
+      exportId,
       {
         headers: {
           Accept: 'application/xml, text/xml, application/zip, application/gzip, application/octet-stream',
@@ -87,28 +88,45 @@ export class VerseauExportClient implements VerseauExportProvider {
   }
 
   private async request(
-    path: string,
+    operation: Operation,
+    exportId: string,
     init: RequestInit,
     timeoutMs = REQUEST_TIMEOUT_MS,
   ): Promise<{ response: Response; timeout: AbortSignal }> {
+    const path = operation === 'submit' ? EXPORT_PATH : `${EXPORT_PATH}/${exportId}/${operation}`;
+    const context = { operation, verseauExportId: exportId, method: init.method ?? 'GET', timeoutMs };
+    const level = operation === 'status' ? 'debug' : 'log';
     const headers = new Headers(init.headers);
     headers.set('X-Gravitee-Api-Key', this.connection.apiKey);
+    this.logger[level]('Début de la requête d’export XML vers Verseau', context);
+    const startedAt = performance.now();
     const timeout = AbortSignal.timeout(timeoutMs);
     const signal = init.signal ? AbortSignal.any([timeout, init.signal]) : timeout;
+    let response: Response;
     try {
-      const response = await fetch(new URL(path, this.connection.baseUrl), {
+      response = await fetch(new URL(path, this.connection.baseUrl), {
         ...init,
         headers,
         signal,
         redirect: 'error',
       });
-      return { response, timeout };
     } catch {
+      this.logger.warn('Échec de la requête d’export XML avant réception des en-têtes de Verseau', {
+        ...context,
+        durationMs: Math.round(performance.now() - startedAt),
+        reason: timeout.aborted ? 'timeout' : signal.aborted ? 'aborted' : 'network',
+      });
       if (timeout.aborted) {
         throw new GatewayTimeoutException(TIMEOUT_MESSAGE);
       }
       throw new BadGatewayException('Le service Verseau est inaccessible.');
     }
+    this.logger[level]('En-têtes de la réponse d’export XML reçus de Verseau', {
+      ...context,
+      status: response.status,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
+    return { response, timeout };
   }
 
   private async checkResponse(operation: Operation, exportId: string, response: Response): Promise<void> {
@@ -116,17 +134,19 @@ export class VerseauExportClient implements VerseauExportProvider {
       return;
     }
 
-    const details = await this.readRejection(operation, exportId, response);
-    this.logger.warn(REJECTED_MESSAGE, details);
+    const details = await this.logRejection(operation, exportId, response, REJECTED_MESSAGE);
     throw new BadGatewayException(JSON.stringify(details));
   }
 
-  private async readRejection(operation: Operation, exportId: string, response: Response): Promise<RejectionContext> {
-    return {
-      operation,
-      status: response.status,
-      exportId,
-      errors: await readRejectionDetails(response, this.connection.apiKey),
-    };
+  private async logRejection(
+    operation: Operation,
+    exportId: string,
+    response: Response,
+    message: string,
+  ): Promise<RejectionContext> {
+    const { errors, remoteError } = await readRejectionDetails(response);
+    const details = { operation, status: response.status, exportId, errors };
+    this.logger.warn(message, remoteError ? { ...details, remoteError } : details);
+    return details;
   }
 }

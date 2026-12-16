@@ -2,6 +2,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { MesuresController } from './mesures.controller';
 import { MesuresService } from './mesures.service';
+import { OuvrageSearchGuard } from './ouvrageSearch.guard';
 import { MeGuard } from '@authentication/me.guard';
 import { HasUserAccessToOuvragesGuard } from '@shared/guards/hasUserAccessToOuvrages.guard';
 import type { CustomRequest } from '@shared/constants/customRequest';
@@ -50,6 +51,8 @@ describe('MesuresController', () => {
       .overrideGuard(MeGuard)
       .useValue({ canActivate: () => true })
       .overrideGuard(HasUserAccessToOuvragesGuard)
+      .useValue({ canActivate: () => true })
+      .overrideGuard(OuvrageSearchGuard)
       .useValue({ canActivate: () => true })
       .compile();
 

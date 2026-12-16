@@ -21,16 +21,18 @@ export async function fetchOuvrages() {
   return apiCall(listOuvrages, { query: {} });
 }
 
-export async function searchOuvrages(search: string) {
-  return apiCall(listOuvrages, { query: { search } });
+type OuvrageSearchScope = RouteQuery<typeof listOuvrages>['scope'];
+
+export async function searchOuvrages(search: string, scope?: OuvrageSearchScope) {
+  return apiCall(listOuvrages, { query: scope ? { search, scope } : { search } });
 }
 
 export async function fetchSystemesCollecte() {
   return apiCall(listSystemesCollecte, { query: {} });
 }
 
-export async function searchSystemesCollecte(search: string) {
-  return apiCall(listSystemesCollecte, { query: { search } });
+export async function searchSystemesCollecte(search: string, scope?: OuvrageSearchScope) {
+  return apiCall(listSystemesCollecte, { query: scope ? { search, scope } : { search } });
 }
 
 export async function fetchPointsMesure(

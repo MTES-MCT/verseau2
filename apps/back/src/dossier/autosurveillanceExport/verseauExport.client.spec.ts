@@ -94,7 +94,7 @@ describe(VerseauExportClient.name, () => {
           timestamp: '2026-12-10T16:16:57.507388533',
           errors: [
             { code: 'DATE_DEB', message: 'La date de début de période est absente ou mal formatée' },
-            { code: 'AUTO', message: `Le choix Autosurveillance est absent ou mal formaté\n${apiKey}` },
+            { code: 'AUTO', message: 'Le choix Autosurveillance est absent ou mal formaté' },
           ],
         }),
         { status: 422, headers: { 'Content-Type': 'application/json' } },
@@ -110,18 +110,16 @@ describe(VerseauExportClient.name, () => {
       exportId,
       errors: [
         { code: 'DATE_DEB', message: 'La date de début de période est absente ou mal formatée' },
-        { code: 'AUTO', message: `Le choix Autosurveillance est absent ou mal formaté\n[masqué]` },
+        { code: 'AUTO', message: 'Le choix Autosurveillance est absent ou mal formaté' },
       ],
     });
   });
 
-  it('redacts the API key echoed in a rejection error', async () => {
+  it('logs rejection errors without a UUID or timestamp', async () => {
     jest.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
         JSON.stringify({
-          uuid: 'c3634ea9-88a2-4fdc-9cfd-e15155a6161d',
-          timestamp: '2026-12-10T18:51:10.560346234',
-          errors: [{ code: 'USER_INCONNU', message: `Le user ${apiKey} n'existe pas en base de donnée` }],
+          errors: [{ code: 'USER_INCONNU', message: 'Utilisateur inconnu' }],
         }),
         { status: 422, headers: { 'Content-Type': 'application/json' } },
       ),
@@ -134,7 +132,7 @@ describe(VerseauExportClient.name, () => {
       operation: 'submit',
       status: 422,
       exportId,
-      errors: [{ code: 'USER_INCONNU', message: `Le user [masqué] n'existe pas en base de donnée` }],
+      errors: [{ code: 'USER_INCONNU', message: 'Utilisateur inconnu' }],
     });
   });
 
@@ -144,7 +142,7 @@ describe(VerseauExportClient.name, () => {
         JSON.stringify({
           uuid: 'c3634ea9-88a2-4fdc-9cfd-e15155a6161d',
           timestamp: '2026-12-10T18:51:10.560346234',
-          errors: [{ code: 'EXPORT_ID', message: `Identifiant d’export invalide.\n${apiKey}` }],
+          errors: [{ code: 'EXPORT_ID', message: 'Identifiant d’export invalide.' }],
         }),
         { status: 422, headers: { 'Content-Type': 'application/json' } },
       ),
@@ -158,14 +156,14 @@ describe(VerseauExportClient.name, () => {
       operation: 'status',
       status: 422,
       exportId,
-      errors: [{ code: 'EXPORT_ID', message: `Identifiant d’export invalide.\n[masqué]` }],
+      errors: [{ code: 'EXPORT_ID', message: 'Identifiant d’export invalide.' }],
     });
 
     expect(warn).toHaveBeenCalledWith(rejectionWarning, {
       operation: 'status',
       status: 422,
       exportId,
-      errors: [{ code: 'EXPORT_ID', message: `Identifiant d’export invalide.\n[masqué]` }],
+      errors: [{ code: 'EXPORT_ID', message: 'Identifiant d’export invalide.' }],
     });
   });
 
@@ -216,6 +214,23 @@ describe(VerseauExportClient.name, () => {
       status: 409,
       exportId,
       errors: [],
+      remoteError: reason,
+    });
+  });
+
+  it('logs the gateway message without unrelated response fields', async () => {
+    const body = { error: 'Bad Gateway', message: 'Accès refusé', trace: 'internal details' };
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(body), { status: 502 }));
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+    await expect(client.download(exportId, new AbortController().signal)).rejects.toBeInstanceOf(BadGatewayException);
+
+    expect(warn).toHaveBeenCalledWith(rejectionWarning, {
+      operation: 'file',
+      status: 502,
+      exportId,
+      errors: [],
+      remoteError: 'Accès refusé',
     });
   });
 

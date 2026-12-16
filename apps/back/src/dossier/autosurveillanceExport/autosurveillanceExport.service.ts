@@ -1,4 +1,11 @@
-import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { isDeepStrictEqual } from 'node:util';
 import type {
   RouteBody,
@@ -32,8 +39,6 @@ export class AutosurveillanceExportService {
     const [jobs, total] = await this.jobs.listOwned({
       userId,
       canExportQualified,
-      steuCodes: req.authorizedSteuCdas ?? [],
-      sclCodes: req.authorizedSclCdas ?? [],
       now: new Date(),
       page,
       pageSize,
@@ -59,7 +64,8 @@ export class AutosurveillanceExportService {
     { requestId, ...form }: RouteBody<typeof submitAutosurveillanceExport>,
   ): Promise<RouteResponse<typeof submitAutosurveillanceExport>> {
     const { userId, agCdn, canExportQualified } = await this.currentAccess(req);
-    this.checkFormAccess(req, form, canExportQualified);
+    this.checkFluxAccess(form, canExportQualified);
+    await this.validateOuvrages(form.ouvrages);
 
     const now = new Date();
     const job = await this.jobs.reserve(
@@ -101,11 +107,11 @@ export class AutosurveillanceExportService {
     if (!job) {
       throw new NotFoundException('Demande d’export introuvable.');
     }
-    this.checkFormAccess(req, job.form, canExportQualified);
+    this.checkFluxAccess(job.form, canExportQualified);
     return job;
   }
 
-  private async currentAccess(req: CustomRequest): Promise<{
+  async currentAccess(req: CustomRequest): Promise<{
     userId: string;
     agCdn: number;
     canExportQualified: boolean;
@@ -144,12 +150,21 @@ export class AutosurveillanceExportService {
     };
   }
 
-  private checkFormAccess(req: CustomRequest, form: ExportForm, canExportQualified: boolean): void {
-    const steu = new Set(req.authorizedSteuCdas);
-    const scl = new Set(req.authorizedSclCdas);
-    if (!form.ouvrages.every(({ typeOuvrage, codeSandre }) => (typeOuvrage === 'steu' ? steu : scl).has(codeSandre))) {
-      throw new ForbiddenException('Vous n’avez pas accès à tous les ouvrages sélectionnés.');
+  private async validateOuvrages(ouvrages: ExportForm['ouvrages']): Promise<void> {
+    const steuCodes = ouvrages.filter((o) => o.typeOuvrage === 'steu').map((o) => o.codeSandre);
+    const sclCodes = ouvrages.filter((o) => o.typeOuvrage === 'scl').map((o) => o.codeSandre);
+    const [steus, scls] = await Promise.all([
+      this.masa.findSteuBatchBySandreCdas(steuCodes),
+      this.masa.findSclBatchBySandreCdas(sclCodes),
+    ]);
+    const steu = new Set(steus.map((row) => row.ouvrageDepollutionCode));
+    const scl = new Set(scls.map((row) => row.systemeCollecteCode));
+    if (!steuCodes.every((code) => steu.has(code)) || !sclCodes.every((code) => scl.has(code))) {
+      throw new BadRequestException('Un ouvrage sélectionné est inconnu pour ce type d’ouvrage.');
     }
+  }
+
+  private checkFluxAccess(form: ExportForm, canExportQualified: boolean): void {
     if (form.typeFlux === 'qualifie' && !canExportQualified) {
       throw new ForbiddenException('Votre compte Verseau ne permet pas l’export de données qualifiées.');
     }

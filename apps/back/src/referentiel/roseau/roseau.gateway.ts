@@ -1,3 +1,4 @@
+import type { OuvrageTypeValue } from '@lib/dossier';
 import { SteuEntity } from './entities/steu.entity';
 import { TlrefEntity } from './entities/tlref.entity';
 import {
@@ -17,9 +18,11 @@ import {
 } from '@masa/masa.dto';
 
 export type TlrefCode = Pick<TlrefEntity, 'trlRfa' | 'tlrefEltCda'>;
+export type OuvrageSearchResult = { codeSandre: string; nom: string | null };
 
 export interface RoseauGateway {
   findSteu(): Promise<SteuEntity[]>;
+  searchOuvrages(typeOuvrage: OuvrageTypeValue, search: string): Promise<OuvrageSearchResult[]>;
   findAgenceEauNomBySteuCode(ouvrageDepollutionCode: string): Promise<string | null>;
   findSteusBySandreCdas(sandreCdas: string[], search?: string, limit?: number): Promise<SteuRef[]>;
   findSclsBySandreCdas(sandreCdas: string[], search?: string, limit?: number): Promise<SclRef[]>;

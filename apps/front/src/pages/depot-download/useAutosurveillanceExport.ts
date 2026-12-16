@@ -60,7 +60,7 @@ export function exportErrorMessage(error: unknown, action: 'submit' | 'download'
         if (action === 'list') {
           return 'Votre compte ne permet pas de consulter les demandes d’export.';
         }
-        return 'Votre compte ne permet pas cet export. Vérifiez vos droits sur les ouvrages et le type de flux.';
+        return 'Votre compte ne permet pas cet export. Vérifiez vos droits sur le type de flux.';
       case 404:
         return 'Cette demande n’est plus disponible. Elle a pu expirer ou ne plus être accessible à votre compte.';
       case 409:

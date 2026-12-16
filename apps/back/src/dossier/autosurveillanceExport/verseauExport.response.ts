@@ -1,10 +1,6 @@
 import { z } from 'zod';
 
-const rejectionResponse = z.object({
-  uuid: z.uuid(),
-  timestamp: z.string(),
-  errors: z.array(z.object({ code: z.string(), message: z.string() })),
-});
+const rejectionResponse = z.object({ errors: z.array(z.object({ code: z.string(), message: z.string() })) });
 
 export type RejectionError = z.infer<typeof rejectionResponse>['errors'][number];
 
@@ -16,15 +12,23 @@ export async function discardResponse(response: Response): Promise<void> {
   await response.body?.cancel().catch(() => undefined);
 }
 
-export async function readRejectionDetails(response: Response, apiKey: string): Promise<RejectionError[]> {
+export async function readRejectionDetails(
+  response: Response,
+): Promise<{ errors: RejectionError[]; remoteError?: string }> {
+  const body = (await response.text().catch(() => '')).trim();
+  let payload: unknown;
   try {
-    const payload: unknown = JSON.parse(await response.text());
-    return rejectionResponse.parse(payload).errors.map(({ code, message }) => ({
-      code,
-      message: message.replaceAll(apiKey, '[masqué]'),
-    }));
+    payload = JSON.parse(body);
   } catch {
-    // An unreadable error body must not change how a rejected export is handled.
-    return [];
+    payload = getResponseMediaType(response) === 'text/plain' && !body.startsWith('<') ? body : null;
   }
+  const result = rejectionResponse.safeParse(payload);
+  if (result.success && result.data.errors.length) {
+    return result.data;
+  }
+  const { detail, message, error_description, error, title } = (payload ?? {}) as Record<string, unknown>;
+  const remoteError = [payload, detail, message, error_description, error, title].find(
+    (value): value is string => typeof value === 'string' && !!value.trim(),
+  );
+  return { errors: [], remoteError: remoteError?.slice(0, 1024) };
 }

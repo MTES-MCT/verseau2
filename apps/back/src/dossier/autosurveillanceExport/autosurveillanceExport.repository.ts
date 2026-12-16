@@ -42,24 +42,13 @@ export class AutosurveillanceExportRepository implements AutosurveillanceExportG
     });
   }
 
-  async listOwned({ userId, canExportQualified, steuCodes, sclCodes, now, page, pageSize }: ExportListCriteria) {
+  async listOwned({ userId, canExportQualified, now, page, pageSize }: ExportListCriteria) {
     return this.dataSource
       .getRepository(AutosurveillanceExportEntity)
       .createQueryBuilder('job')
       .select(['job.id', 'job.form', 'job.status', 'job.expiresAt'])
       .where({ userId, expiresAt: MoreThan(now) })
       .andWhere("(:canExportQualified OR job.form->>'typeFlux' <> 'qualifie')", { canExportQualified })
-      .andWhere(
-        `NOT EXISTS (
-          SELECT 1
-          FROM jsonb_array_elements(job.form->'ouvrages') AS ouvrage
-          WHERE (
-            (ouvrage->>'typeOuvrage' = 'steu' AND ouvrage->>'codeSandre' = ANY(:steuCodes))
-            OR (ouvrage->>'typeOuvrage' = 'scl' AND ouvrage->>'codeSandre' = ANY(:sclCodes))
-          ) IS NOT TRUE
-        )`,
-        { steuCodes, sclCodes },
-      )
       .orderBy('job.expiresAt', 'DESC')
       .addOrderBy('job.id', 'DESC')
       .skip((page - 1) * pageSize)

@@ -17,7 +17,6 @@ export interface QueueJob<TData = object> {
   retryLimit?: number;
   retryCount?: number;
   signal?: AbortSignal;
-  sourceId?: string | null;
   expireInSeconds?: number;
   startedOn?: Date;
 }
@@ -35,7 +34,6 @@ export enum QueueName {
   diffusion_rapport = 'diffusion_rapport',
   start_export_xml = 'start_export_xml',
   poll_export_xml = 'poll_export_xml',
-  finalize_export_xml_failure = 'finalize_export_xml_failure',
   cleanup_export_xml = 'cleanup_export_xml',
 }
 

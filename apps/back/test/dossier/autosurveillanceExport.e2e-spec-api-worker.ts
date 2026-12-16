@@ -19,12 +19,14 @@ import type { ExportJobData } from '@dossier/autosurveillanceExport/autosurveill
 import { AutosurveillanceExportPersistenceModule } from '@dossier/autosurveillanceExport/autosurveillanceExportPersistence.module';
 import { verseauExportFactory } from '@dossier/autosurveillanceExport/verseauExport.factory';
 import { ControleEntity } from '@dossier/controle/controle.entity';
+import { AntivirusAnalysisEntity } from '@dossier/depot/antivirusAnalysis.entity';
 import { DepotEntity } from '@dossier/depot/depot.entity';
 import { MasaEntity } from '@dossier/masa/masa.entity';
 import { DatabaseModule } from '@database/database.module';
 import { ExportAutosurveillance1796916103352 } from '@infra/migrations/1796916103352-ExportAutosurveillance';
 import { PGBOSS, QueueGateway, QueueName, resolveQueueName, type Queue } from '@queue/queue';
 import { QueueModule } from '@queue/queue.module';
+import { isFinalAttempt } from '@queue/queue.service';
 import { S3 } from '@s3/s3';
 import { AutosurveillanceExportProcessorService } from '@worker/autosurveillanceExport/autosurveillanceExportProcessor.service';
 import {
@@ -50,7 +52,7 @@ const auth = createMock<Authentication>();
 const findUserBySub = jest.fn<Promise<UserModel | null>, [string]>();
 const s3 = new S3TestMock();
 const queuePrefix = 'xml_test';
-const userEntities = [UserEntity, DepotEntity, ControleEntity, MasaEntity];
+const userEntities = [UserEntity, DepotEntity, AntivirusAnalysisEntity, ControleEntity, MasaEntity];
 
 @Module({
   imports: [
@@ -241,7 +243,7 @@ describe('Autosurveillance export HTTP lifecycle', () => {
       throw new Error(`Missing job in ${queueName}`);
     }
     try {
-      await context.get(AutosurveillanceExportProcessorService).process(name, job);
+      await context.get(AutosurveillanceExportProcessorService).process(name, job, isFinalAttempt(job));
     } catch (error) {
       await queue.fail(queueName, [job.id], { message: error instanceof Error ? error.message : String(error) });
       throw error;
@@ -315,9 +317,11 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     });
     masa.findIntervenantById.mockResolvedValue({ intervenantId: 42, intervenantSiret: '12345678901234' });
     masa.findVSteuSclItvByItvRfa.mockResolvedValue({
-      ouvrageDepollutionCodes: ['STEU1'],
-      systemeCollecteCodes: ['SCL1'],
+      ouvrageDepollutionCodes: [],
+      systemeCollecteCodes: [],
     });
+    masa.findSteuBatchBySandreCdas.mockResolvedValue([{ ouvrageDepollutionCode: 'STEU1', ouvrageDepollutionId: 1 }]);
+    masa.findSclBatchBySandreCdas.mockResolvedValue([{ systemeCollecteCode: 'SCL1', systemeCollecteId: 2 }]);
     masa.findAgentByOrionLogin.mockImplementation((login) => {
       if (login === ownerLogin) {
         return Promise.resolve(ownerAgent);
@@ -365,6 +369,15 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     return job.verseauExportId;
   }
 
+  it('checks qualification by role without assigned ouvrages', async () => {
+    const api = request(app.getHttpServer());
+    await api.get('/api/depot/exports/droits').set('Cookie', cookie).expect(200, { canExportQualified: false });
+    masa.findRolesByPrCdn.mockResolvedValueOnce([
+      { principalIdentifiant: 81, roleOrionId: ROLE.EXPERT_BASSIN_VERSEAU },
+    ]);
+    await api.get('/api/depot/exports/droits').set('Cookie', cookie).expect(200, { canExportQualified: true });
+  });
+
   it('paginates only the current owner’s unexpired and accessible exports without calling Verseau 1', async () => {
     const jobs = database.getRepository(AutosurveillanceExportEntity);
     const { requestId, ...criteria } = form();
@@ -393,7 +406,6 @@ describe('Autosurveillance export HTTP lifecycle', () => {
       { expiresAt: new Date(now - 1) },
       { userId: ownerUser.id },
       { form: { ...ready.form, typeFlux: 'qualifie' as const } },
-      { form: { ...ready.form, ouvrages: [{ typeOuvrage: 'steu' as const, codeSandre: 'SCL1' }] } },
     ].map((fields) => ({
       ...ready,
       id: ulid().toLowerCase(),
@@ -436,11 +448,6 @@ describe('Autosurveillance export HTTP lifecycle', () => {
         page: 2,
       });
       await list(3).expect(200, { data: [], total: 2, page: 3, pageSize: 1 });
-      masa.findVSteuSclItvByItvRfa.mockResolvedValueOnce({
-        ouvrageDepollutionCodes: ['STEU1'],
-        systemeCollecteCodes: [],
-      });
-      await list(1).expect(200, { data: [], total: 0, page: 1, pageSize: 1 });
       expect(calls).toHaveLength(0);
     } finally {
       await jobs.delete(rows.map(({ id }) => id));
@@ -610,9 +617,9 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     await runJob(QueueName.start_export_xml);
   });
 
-  it('enforces the current type-specific ouvrage scope and owner on submit, status and file', async () => {
+  it('validates ouvrage type and protects ownership without requiring assigned ouvrages', async () => {
     await submit(form(), '').expect(401);
-    await submit({ ...form(), ouvrages: [{ typeOuvrage: 'steu', codeSandre: 'SCL1' }] }).expect(403);
+    await submit({ ...form(), ouvrages: [{ typeOuvrage: 'steu', codeSandre: 'SCL1' }] }).expect(400);
     await submit({ ...form(), typeFlux: 'qualifie' }).expect(403);
     expect(calls).toHaveLength(0);
 
@@ -621,17 +628,13 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     await getFile(exportId, 'access_token=other-session').expect(404);
     await getStatus(ulid().toLowerCase()).expect(404);
     await getStatus(randomUUID()).expect(400);
-    masa.findVSteuSclItvByItvRfa.mockResolvedValueOnce({
-      ouvrageDepollutionCodes: ['STEU1'],
-      systemeCollecteCodes: [],
-    });
-    await getFile(exportId).expect(403);
+    await getFile(exportId).expect(409);
     await database.getRepository(AutosurveillanceExportEntity).update(exportId, { expiresAt: new Date(0) });
     await getStatus(exportId).expect(404);
     expect(calls).toHaveLength(0);
   });
 
-  it('allows qualified data in scope and rechecks the expert role when downloading', async () => {
+  it('allows qualified data for any ouvrage and rechecks the expert role when downloading', async () => {
     masa.findRolesByPrCdn.mockResolvedValueOnce([
       { principalIdentifiant: 81, roleOrionId: ROLE.EXPERT_BASSIN_VERSEAU },
     ]);
@@ -743,11 +746,11 @@ describe('Autosurveillance export HTTP lifecycle', () => {
     upstreamStatus = 'READY';
     const upload = jest.spyOn(s3, 'uploadStream').mockRejectedValue(new Error('S3 temporarily unavailable'));
     try {
-      for (let attempt = 0; attempt < 4; attempt++) {
+      for (let attempt = 0; attempt < 3; attempt++) {
         await expect(runJob(QueueName.poll_export_xml)).rejects.toThrow('S3 temporarily unavailable');
+        await getStatus(exportId).expect(200, { exportId, status: 'pending' });
       }
-      await getStatus(exportId).expect(200, { exportId, status: 'pending' });
-      await runJob(QueueName.finalize_export_xml_failure);
+      await expect(runJob(QueueName.poll_export_xml)).rejects.toThrow('S3 temporarily unavailable');
       await getStatus(exportId).expect(200, { exportId, status: 'failed' });
       await getFile(exportId).expect(409);
     } finally {

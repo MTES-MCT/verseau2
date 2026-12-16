@@ -93,21 +93,18 @@ describe(AutosurveillanceExportProcessorService.name, () => {
     expect(save).toHaveBeenCalledWith(failed);
   });
 
-  it('lets the queue retry a technical submission failure', async () => {
+  it('only marks a technical submission failure as failed on the final attempt', async () => {
     const { processor, submit, send, save } = setup();
     const error = new Error('Verseau unavailable');
     submit.mockRejectedValue(error);
 
-    await expect(
-      processor.process(QueueName.start_export_xml, {
-        id: 'job-id',
-        name: QueueName.start_export_xml,
-        data: { exportId: request.id },
-      }),
-    ).rejects.toBe(error);
-
-    expect(send).not.toHaveBeenCalled();
+    const job = { id: 'job-id', name: QueueName.start_export_xml, data: { exportId: request.id } };
+    await expect(processor.process(QueueName.start_export_xml, job, false)).rejects.toBe(error);
     expect(save).not.toHaveBeenCalled();
+
+    await expect(processor.process(QueueName.start_export_xml, job, true)).rejects.toBe(error);
+    expect(save).toHaveBeenCalledWith(failed);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it.each([

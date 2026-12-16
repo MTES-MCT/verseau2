@@ -11,11 +11,7 @@ import { QueueName, type Queue, type QueueJob } from '@queue/queue';
 import { S3 } from '@s3/s3';
 import { LoggerService } from '@shared/logger/logger.service';
 
-type ExportQueue =
-  | QueueName.start_export_xml
-  | QueueName.poll_export_xml
-  | QueueName.finalize_export_xml_failure
-  | QueueName.cleanup_export_xml;
+type ExportQueue = QueueName.start_export_xml | QueueName.poll_export_xml | QueueName.cleanup_export_xml;
 
 const FAILED: ExportProgress = { status: 'failed', queueJobId: null, file: null };
 const POLL_INTERVAL_MS = 15_000;
@@ -33,7 +29,7 @@ export class AutosurveillanceExportProcessorService {
     this.logger.setContext(AutosurveillanceExportProcessorService.name);
   }
 
-  async process(queue: ExportQueue, job: QueueJob<ExportJobData>): Promise<void> {
+  async process(queue: ExportQueue, job: QueueJob<ExportJobData>, isFinalAttempt = true): Promise<void> {
     const { exportId } = job.data;
     const objectKey = `autosurveillance-exports/${exportId}`;
     const timeout = AbortSignal.timeout(120_000);
@@ -43,28 +39,26 @@ export class AutosurveillanceExportProcessorService {
       return;
     }
 
-    const jobId = queue === QueueName.finalize_export_xml_failure ? job.sourceId : job.id;
-    if (!jobId) {
-      throw new Error('Missing source job for failed XML export');
-    }
-    await this.exports.advance(exportId, jobId, async (request, send) => {
-      signal.throwIfAborted();
-      if (Date.now() >= this.pollDeadline(request)) {
-        return FAILED;
-      }
-
-      switch (queue) {
-        case QueueName.finalize_export_xml_failure:
+    try {
+      await this.exports.advance(exportId, job.id, async (request, send) => {
+        signal.throwIfAborted();
+        if (Date.now() >= this.pollDeadline(request)) {
           return FAILED;
-        case QueueName.start_export_xml:
-          return this.start(request, send, signal);
-        case QueueName.poll_export_xml: {
-          // A retry can repeat the upstream status request, so it counts toward the same limit.
-          const pollNumber = (job.data.pollCount ?? 0) + (job.retryCount ?? 0) + 1;
-          return this.poll(request, objectKey, send, signal, pollNumber);
         }
+        if (queue === QueueName.start_export_xml) {
+          return this.start(request, send, signal);
+        }
+        // A retry can repeat the upstream status request, so it counts toward the same limit.
+        const pollNumber = (job.data.pollCount ?? 0) + (job.retryCount ?? 0) + 1;
+        return this.poll(request, objectKey, send, signal, pollNumber);
+      });
+    } catch (error) {
+      if (isFinalAttempt) {
+        // Persist failure after rollback, only if this job still owns the export.
+        await this.exports.advance(exportId, job.id, () => Promise.resolve(FAILED));
       }
-    });
+      throw error;
+    }
   }
 
   private async start(job: ExportJob, send: Queue['send'], signal: AbortSignal): Promise<ExportProgress> {

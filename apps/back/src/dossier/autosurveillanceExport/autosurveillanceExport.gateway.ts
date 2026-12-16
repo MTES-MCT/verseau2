@@ -31,8 +31,6 @@ export type ExportJobData = { exportId: string; correlationId?: string; pollCoun
 export type ExportListCriteria = RouteQuery<typeof listAutosurveillanceExports> & {
   userId: string;
   canExportQualified: boolean;
-  steuCodes: string[];
-  sclCodes: string[];
   now: Date;
 };
 

@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@codegouvfr/react-dsfr/Button';
 import { Select } from '@codegouvfr/react-dsfr/Select';
-import { NO_AUTHORIZED_OUVRAGES } from '@lib/shared';
 import { useEffect, useState } from 'react';
 import { ApiError } from '../../api/apiClient';
 import type { AutosurveillanceExportRequest } from '../../api/autosurveillanceExport';
@@ -43,11 +42,13 @@ export function AutosurveillanceOuvrageSearch({
     queryKey: ['autosurveillance-export-ouvrages', accountKey, typeOuvrage, debouncedTerm],
     queryFn: async () => {
       if (typeOuvrage === 'steu') {
-        return (await searchOuvrages(debouncedTerm)).map(({ ouvrageDepollutionCode, ouvrageDepollutionNom }) =>
+        const rows = await searchOuvrages(debouncedTerm, 'national');
+        return rows.map(({ ouvrageDepollutionCode, ouvrageDepollutionNom }) =>
           optionFor(ouvrageDepollutionCode, ouvrageDepollutionNom),
         );
       }
-      return (await searchSystemesCollecte(debouncedTerm)).map(({ systemeCollecteCode, systemeCollecteNom }) =>
+      const rows = await searchSystemesCollecte(debouncedTerm, 'national');
+      return rows.map(({ systemeCollecteCode, systemeCollecteNom }) =>
         optionFor(systemeCollecteCode, systemeCollecteNom),
       );
     },
@@ -63,14 +64,11 @@ export function AutosurveillanceOuvrageSearch({
   const options = choice && !available.some(({ value }) => value === choice.value) ? [choice, ...available] : available;
   const isSearching = term.length >= 2 && (term !== debouncedTerm || query.isFetching);
   const currentError = term === debouncedTerm && term.length >= 2 && !isSearching ? query.error : null;
-  const noAccess = currentError instanceof ApiError && currentError.code === NO_AUTHORIZED_OUVRAGES;
   const accessDenied = currentError instanceof ApiError && currentError.status === 403;
   let searchError: string | undefined;
   let message: string | undefined;
   if (isSearching) {
     message = 'Recherche en cours…';
-  } else if (noAccess) {
-    message = 'Vous n’avez accès à aucun ouvrage pour cette recherche.';
   } else if (accessDenied) {
     searchError = 'Votre compte ne permet pas de rechercher des ouvrages.';
   } else if (currentError) {

@@ -50,6 +50,12 @@ const exportListItemSchema = exportParams.extend({
   expiresAt: z.iso.datetime(),
 });
 
+export const getExportRights = {
+  method: 'GET',
+  path: '/depot/exports/droits',
+  response: z.object({ canExportQualified: z.boolean() }),
+} as const satisfies RouteDefinition;
+
 export const listAutosurveillanceExports = {
   method: 'GET',
   path: '/depot/exports',

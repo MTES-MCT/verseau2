@@ -8,8 +8,7 @@ import { AutosurveillanceExportRequestSchema, MAX_AUTOSURVEILLANCE_EXPORT_OUVRAG
 import { useQuery } from '@tanstack/react-query';
 import { useRef, useState, type SubmitEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import type { AutosurveillanceExportRequest } from '../api/autosurveillanceExport';
-import { checkDroitsDeDepot } from '../api/depot';
+import { fetchExportRights, type AutosurveillanceExportRequest } from '../api/autosurveillanceExport';
 import { fetchOuvrages, fetchSystemesCollecte } from '../api/mesures';
 import {
   AutosurveillanceOuvrageSearch,
@@ -36,12 +35,12 @@ const fieldMessages = {
   libelle: 'Saisissez un libellé de 1 à 120 caractères.',
   dateDebutPeriode: 'Saisissez une date de début valide.',
   dateFinPeriode: 'Saisissez une date de fin valide.',
-  ouvrages: `Sélectionnez entre 1 et ${MAX_AUTOSURVEILLANCE_EXPORT_OUVRAGES} ouvrages autorisés.`,
+  ouvrages: `Sélectionnez entre 1 et ${MAX_AUTOSURVEILLANCE_EXPORT_OUVRAGES} ouvrages.`,
   autosurveillance: 'Sélectionnez au moins un type de données.',
 } satisfies FieldErrors;
 
 const ouvrageTypes = { steu: 'STEU', scl: 'SCL' };
-const qualificationNotAllowed = 'Votre compte ne permet pas de demander un flux qualifié pour ces ouvrages.';
+const qualificationNotAllowed = 'Le flux qualifié est réservé aux experts bassin et nationaux.';
 const dataOptions = [
   ['autosurveillance', 'Autosurveillance'],
   ['rsde', 'Recherche des substances dangereuses dans les eaux (RSDE)'],
@@ -86,7 +85,6 @@ export function DepotDownloadPage() {
           <DepotDownloadForm
             key={accountKey}
             accountKey={accountKey}
-            isExpertNational={authenticatedUser.isExpertNational}
             isActive={!showExports}
             onSubmitted={(exportId) => {
               setLatestExportId(exportId);
@@ -110,12 +108,10 @@ export function DepotDownloadPage() {
 
 function DepotDownloadForm({
   accountKey,
-  isExpertNational,
   isActive,
   onSubmitted,
 }: {
   accountKey: string;
-  isExpertNational: boolean;
   isActive: boolean;
   onSubmitted: (exportId: string) => void;
 }) {
@@ -162,28 +158,22 @@ function DepotDownloadForm({
   });
   const ouvrages = selectedOuvrages ?? developmentOuvrages.data ?? [];
 
-  const steuCodes = ouvrages.filter(({ typeOuvrage }) => typeOuvrage === 'steu').map(({ codeSandre }) => codeSandre);
-  const sclCodes = ouvrages.filter(({ typeOuvrage }) => typeOuvrage === 'scl').map(({ codeSandre }) => codeSandre);
   const rights = useQuery({
-    queryKey: ['autosurveillance-export-droits-qualifie', accountKey, steuCodes, sclCodes],
-    queryFn: () => checkDroitsDeDepot(steuCodes, sclCodes, true),
-    enabled: isActive && !isExpertNational && ouvrages.length > 0,
+    queryKey: ['autosurveillance-export-droits-qualifie', accountKey],
+    queryFn: fetchExportRights,
+    enabled: isActive && ouvrages.length > 0,
     networkMode: 'always',
     retry: false,
   });
-  // AuthContext exposes the national role; the existing rights check covers bassin and the selected ouvrages.
-  const qualifiedAllowed = isExpertNational || (!rights.isError && rights.data?.authorized === true);
-  const qualifiedChecking = !isExpertNational && rights.isFetching;
-  let fluxHint =
-    'Le flux qualifié est réservé aux experts bassin et nationaux pour les ouvrages auxquels ils ont accès.';
-  if (!isExpertNational && ouvrages.length === 0) {
+  const qualifiedAllowed = !rights.isError && rights.data?.canExportQualified === true;
+  const qualifiedChecking = rights.isFetching;
+  let fluxHint = qualificationNotAllowed;
+  if (ouvrages.length === 0) {
     fluxHint = 'Sélectionnez d’abord un ouvrage pour vérifier vos droits au flux qualifié.';
   } else if (qualifiedChecking) {
     fluxHint = 'Vérification des droits au flux qualifié…';
-  } else if (rights.isError && !isExpertNational) {
+  } else if (rights.isError) {
     fluxHint = 'Impossible de vérifier vos droits au flux qualifié.';
-  } else if (!qualifiedAllowed) {
-    fluxHint = qualificationNotAllowed;
   }
 
   const updateField = <K extends keyof ExportFields>(field: K, value: ExportFields[K]) => {
@@ -373,7 +363,7 @@ function DepotDownloadForm({
               },
             ]}
           />
-          {rights.isError && !qualifiedChecking && !isExpertNational && ouvrages.length > 0 && (
+          {rights.isError && !qualifiedChecking && ouvrages.length > 0 && (
             <Button
               type="button"
               size="small"

@@ -1,5 +1,6 @@
 import {
   downloadAutosurveillanceExport,
+  getExportRights,
   listAutosurveillanceExports,
   submitAutosurveillanceExport,
   type RouteBody,
@@ -8,6 +9,11 @@ import {
 import { apiCall, apiDownloadFile, buildRoutePath } from './apiClient';
 
 export type AutosurveillanceExportRequest = RouteBody<typeof submitAutosurveillanceExport>;
+
+export async function fetchExportRights() {
+  const response = await apiCall(getExportRights);
+  return getExportRights.response.parse(response);
+}
 
 export async function fetchAutosurveillanceExports(query: RouteQuery<typeof listAutosurveillanceExports>) {
   const response = await apiCall(listAutosurveillanceExports, { query });

@@ -5,6 +5,7 @@ import type { Response } from 'express';
 import {
   downloadAutosurveillanceExport,
   getAutosurveillanceExportStatus,
+  getExportRights,
   listAutosurveillanceExports,
   submitAutosurveillanceExport,
   type RouteBody,
@@ -14,19 +15,24 @@ import {
 } from '@lib/dossier';
 import { MeGuard } from '@authentication/me.guard';
 import type { CustomRequest } from '@shared/constants/customRequest';
-import { HasUserAccessToOuvragesGuard } from '@shared/guards/hasUserAccessToOuvrages.guard';
 import { LoggerService } from '@shared/logger/logger.service';
 import { ZodValidationPipe } from '@shared/schema/zodValidation.pipe';
 import { AutosurveillanceExportService } from './autosurveillanceExport.service';
 
 @Controller('depot/exports')
-@UseGuards(MeGuard, HasUserAccessToOuvragesGuard)
+@UseGuards(MeGuard)
 export class AutosurveillanceExportController {
   constructor(
     private readonly exports: AutosurveillanceExportService,
     private readonly logger: LoggerService,
   ) {
     this.logger.setContext(AutosurveillanceExportController.name);
+  }
+
+  @Get('droits')
+  async rights(@Req() req: CustomRequest): Promise<RouteResponse<typeof getExportRights>> {
+    const { canExportQualified } = await this.exports.currentAccess(req);
+    return { canExportQualified };
   }
 
   @Get()

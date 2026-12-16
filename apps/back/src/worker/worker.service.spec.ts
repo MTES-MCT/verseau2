@@ -17,12 +17,7 @@ import { EmailTemplate } from '@notification/notification';
 import { performance } from 'node:perf_hooks';
 import type { AutosurveillanceExportProcessorService } from './autosurveillanceExport/autosurveillanceExportProcessor.service';
 
-const exportQueues = new Set([
-  QueueName.start_export_xml,
-  QueueName.poll_export_xml,
-  QueueName.finalize_export_xml_failure,
-  QueueName.cleanup_export_xml,
-]);
+const exportQueues = new Set([QueueName.start_export_xml, QueueName.poll_export_xml, QueueName.cleanup_export_xml]);
 
 describe('WorkerService', () => {
   const queueNames = Object.values(QueueName);
@@ -170,6 +165,9 @@ describe('WorkerService', () => {
     }
     if (queueName === QueueName.antivirus_scan) {
       expect(scan).toHaveBeenCalledWith({ ...job.data, isFinalAttempt: false });
+    }
+    if (exportQueues.has(queueName)) {
+      expect(process).toHaveBeenCalledWith(queueName, job, false);
     }
   });
 

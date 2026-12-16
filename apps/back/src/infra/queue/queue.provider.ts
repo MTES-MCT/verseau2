@@ -1,5 +1,5 @@
 import { ConfigService } from '@nestjs/config';
-import { PgBoss, type Queue as PgBossQueue, type QueueOptions } from 'pg-boss';
+import { PgBoss, type QueueOptions } from 'pg-boss';
 import { PGBOSS, QueueName, resolveQueueName } from './queue';
 import { LoggerService } from '@shared/logger/logger.service';
 import { antivirusScanOptions } from './antivirusScanOptions';
@@ -39,6 +39,13 @@ export function resolvePgBossConnectionTimeoutMillis(configService: ConfigServic
   return timeout;
 }
 
+const exportProcessingOptions: QueueOptions = {
+  expireInSeconds: 180,
+  retryLimit: 3,
+  retryDelay: 15,
+  retryBackoff: true,
+};
+
 const queueOptions: Partial<Record<QueueName, QueueOptions>> = {
   [QueueName.antivirus_scan]: antivirusScanOptions(),
   [QueueName.process_file]: processFileOptions(),
@@ -50,39 +57,27 @@ const queueOptions: Partial<Record<QueueName, QueueOptions>> = {
     expireInSeconds: 60, // 1 minute
     retryLimit: 2,
   },
+  [QueueName.start_export_xml]: exportProcessingOptions,
+  [QueueName.poll_export_xml]: exportProcessingOptions,
   [QueueName.cleanup_export_xml]: { retryLimit: 10, retryDelay: 60, retryBackoff: true, retryDelayMax: 3600 },
-  [QueueName.finalize_export_xml_failure]: {
-    retryLimit: 10,
-    retryDelay: 60,
-    retryBackoff: true,
-    retryDelayMax: 3600,
-  },
 };
 
 /**
  * Create and initialize all required queues
  */
 async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: string, notify = false): Promise<void> {
-  const failureQueue = QueueName.finalize_export_xml_failure;
-  const exportProcessingOptions = {
-    deadLetter: resolveQueueName(failureQueue, prefix),
-    expireInSeconds: 180,
-    retryLimit: 3,
-    retryDelay: 15,
-    retryBackoff: true,
-  } satisfies Omit<PgBossQueue, 'name'>;
   const createQueue = async (queueName: QueueName) => {
     try {
       const resolvedName = resolveQueueName(queueName, prefix);
-      const options =
-        queueName === QueueName.start_export_xml || queueName === QueueName.poll_export_xml
-          ? exportProcessingOptions
-          : queueOptions[queueName];
+      const options = queueOptions[queueName];
       await boss.createQueue(resolvedName, notify ? { ...options, notify: true } : options);
 
       // Omitting deadLetter on update preserves the setting on an existing queue.
       const updates =
-        queueName === QueueName.process_file || queueName === QueueName.antivirus_scan
+        queueName === QueueName.process_file ||
+        queueName === QueueName.antivirus_scan ||
+        queueName === QueueName.start_export_xml ||
+        queueName === QueueName.poll_export_xml
           ? { ...options, deadLetter: null }
           : options;
       if (updates) {
@@ -96,12 +91,7 @@ async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: st
     }
   };
 
-  await createQueue(failureQueue);
-  await Promise.all(
-    Object.values(QueueName)
-      .filter((name) => name !== failureQueue)
-      .map(createQueue),
-  );
+  await Promise.all(Object.values(QueueName).map(createQueue));
 }
 
 export const queueProvider = {

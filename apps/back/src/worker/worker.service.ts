@@ -36,7 +36,6 @@ export class WorkerService implements OnModuleInit {
     [QueueName.diffusion_rapport]: { batchSize: 1 },
     [QueueName.start_export_xml]: { batchSize: 1 },
     [QueueName.poll_export_xml]: { batchSize: 1 },
-    [QueueName.finalize_export_xml_failure]: { batchSize: 1 },
     [QueueName.cleanup_export_xml]: { batchSize: 1 },
   };
 
@@ -67,7 +66,6 @@ export class WorkerService implements OnModuleInit {
       switch (queueName) {
         case QueueName.start_export_xml:
         case QueueName.poll_export_xml:
-        case QueueName.finalize_export_xml_failure:
         case QueueName.cleanup_export_xml:
           await this.queueService.work<ExportJobData>(queueName, options, async ([job]) => {
             const context = this.createJobContext(queueName, job, { exportId: job.data.exportId });
@@ -75,7 +73,7 @@ export class WorkerService implements OnModuleInit {
               const level = queueName === QueueName.poll_export_xml ? 'debug' : 'log';
               const startedAt = this.logJobStarted(context, level);
               try {
-                await this.exportProcessor.process(queueName, job);
+                await this.exportProcessor.process(queueName, job, isFinalAttempt(job));
                 this.logJobCompleted(context, startedAt, level);
               } catch (error: unknown) {
                 this.logJobFailed(context, startedAt, error);

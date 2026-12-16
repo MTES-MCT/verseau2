@@ -40,17 +40,17 @@ describe('Recherche d’ouvrages pour un export', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Type d’ouvrage' }), { target: { value: 'scl' } });
     fireEvent.change(screen.getByRole('combobox', { name: /Rechercher un ouvrage/ }), { target: { value: 'Beta' } });
     expect(await screen.findByText('Aucun ouvrage ne correspond à la recherche.')).toBeVisible();
-    expect(searchOuvrages).toHaveBeenCalledExactlyOnceWith('Alpha');
-    expect(searchSystemesCollecte).toHaveBeenCalledExactlyOnceWith('Beta');
+    expect(searchOuvrages).toHaveBeenCalledWith('Alpha', 'national');
+    expect(searchSystemesCollecte).toHaveBeenCalledWith('Beta', 'national');
   });
 
-  it('explains the absence of authorized ouvrages', async () => {
-    vi.mocked(searchOuvrages).mockRejectedValue(new ApiError('Forbidden', 403, 'Forbidden', 'NO_AUTHORIZED_OUVRAGES'));
+  it('explains when the search is forbidden', async () => {
+    vi.mocked(searchOuvrages).mockRejectedValue(new ApiError('Forbidden', 403, 'Forbidden'));
 
     renderSearch();
     fireEvent.change(screen.getByRole('combobox', { name: /Rechercher un ouvrage/ }), { target: { value: 'Paris' } });
 
-    expect(await screen.findByText('Vous n’avez accès à aucun ouvrage pour cette recherche.')).toBeVisible();
+    expect(await screen.findByText('Votre compte ne permet pas de rechercher des ouvrages.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Ajouter l’ouvrage' })).toBeDisabled();
   });
 });

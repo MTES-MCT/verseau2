@@ -146,8 +146,8 @@ describe('Télécharger des données d’autosurveillance', () => {
           return Response.json(steus);
         case '/api/mesures/systemes-collecte':
           return Response.json([{ systemeCollecteCode: 'SCL1', systemeCollecteNom: 'Réseau Beta' }]);
-        case '/api/depot/droits-de-depot':
-          return Response.json({ authorized: false });
+        case `${exportPath}/droits`:
+          return Response.json({ canExportQualified: false });
         default:
           throw new Error(`Unexpected request: ${pathname}`);
       }
@@ -172,8 +172,8 @@ describe('Télécharger des données d’autosurveillance', () => {
       switch (pathname) {
         case '/api/mesures/ouvrages':
           return Response.json([{ ouvrageDepollutionCode: 'STEU1', ouvrageDepollutionNom: 'Station Alpha' }]);
-        case '/api/depot/droits-de-depot':
-          return Response.json({ authorized: false, errorCode: 'FLUX_QUALIFIE_INTERDIT' });
+        case `${exportPath}/droits`:
+          return Response.json({ canExportQualified: false });
         default:
           throw new Error(`Unexpected request: ${pathname}`);
       }
@@ -182,9 +182,7 @@ describe('Télécharger des données d’autosurveillance', () => {
     renderPage();
     await addOuvrage('Alpha', 'Station Alpha (STEU1)');
 
-    expect(
-      await screen.findByText('Votre compte ne permet pas de demander un flux qualifié pour ces ouvrages.'),
-    ).toBeVisible();
+    expect(await screen.findByText('Le flux qualifié est réservé aux experts bassin et nationaux.')).toBeVisible();
     expect(screen.getByRole('radio', { name: 'Qualifié' })).toBeDisabled();
     expect(screen.getByRole('radio', { name: 'Brut' })).toBeEnabled();
   });
@@ -197,14 +195,16 @@ describe('Télécharger des données d’autosurveillance', () => {
       expect(init?.credentials).toBe('include');
       switch (url.pathname) {
         case '/api/mesures/ouvrages':
+          expect(url.searchParams.get('scope')).toBe('national');
           expect(url.searchParams.get('search')).toBe('Alpha');
           return Response.json([{ ouvrageDepollutionCode: 'STEU1', ouvrageDepollutionNom: 'Station Alpha' }]);
         case '/api/mesures/systemes-collecte':
+          expect(url.searchParams.get('scope')).toBe('national');
           expect(url.searchParams.get('search')).toBe('Beta');
           return Response.json([{ systemeCollecteCode: 'SCL1', systemeCollecteNom: 'Réseau Beta' }]);
-        case '/api/depot/droits-de-depot':
-          expect(url.searchParams.get('isFluxQualifie')).toBe('true');
-          return Response.json({ authorized: true });
+        case `${exportPath}/droits`:
+          expect(url.search).toBe('');
+          return Response.json({ canExportQualified: true });
         case exportPath: {
           if (init?.method === 'POST') {
             submitted.push(JSON.parse(String(init.body)) as AutosurveillanceExportRequest);
