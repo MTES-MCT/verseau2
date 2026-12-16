@@ -1,11 +1,15 @@
 import request from 'supertest';
-import type { App } from 'supertest/types';
 import { getStartOfYearAsUTCDate } from '@lib/shared';
-import type { SuiviMasaMock } from './suiviRegulier.e2e-spec';
+import { setupSuiviRegulierApi } from './setupSuiviRegulierApi';
 
 const DEFAULT_TYPE_EVENEMENT_CODES = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
-export function evenementCases(getServer: () => App, mockMasaProvider: SuiviMasaMock) {
+describe('EvenementController (e2e)', () => {
+  const { getServer, mockMasaProvider } = setupSuiviRegulierApi({
+    findEvenementSteu: jest.fn(),
+    findEvenementScl: jest.fn(),
+  });
+
   describe('GET /suivi-regulier/evenement/steu', () => {
     const currentYear = new Date().getFullYear();
 
@@ -259,4 +263,4 @@ export function evenementCases(getServer: () => App, mockMasaProvider: SuiviMasa
       });
     });
   });
-}
+});

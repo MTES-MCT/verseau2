@@ -1,9 +1,15 @@
 import request from 'supertest';
-import type { App } from 'supertest/types';
 import { CodeParametre } from '@lib/dossier';
-import type { SuiviMasaMock } from './suiviRegulier.e2e-spec';
+import { setupSuiviRegulierApi } from './setupSuiviRegulierApi';
 
-export function bilanCases(getServer: () => App, mockMasaProvider: SuiviMasaMock) {
+describe('BilanController (e2e)', () => {
+  const { getServer, mockMasaProvider } = setupSuiviRegulierApi({
+    findBilanSteu: jest.fn(),
+    findBilanScl: jest.fn(),
+    findSteuDetail: jest.fn(),
+    findSclDetail: jest.fn(),
+  });
+
   describe('GET /suivi-regulier/bilan/steu', () => {
     const currentYear = new Date().getFullYear();
 
@@ -203,4 +209,4 @@ export function bilanCases(getServer: () => App, mockMasaProvider: SuiviMasaMock
       });
     });
   });
-}
+});
