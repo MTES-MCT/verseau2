@@ -1,4 +1,5 @@
-import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
+import type { StartedTestContainer } from 'testcontainers';
+import { startS3Mock } from './containers';
 import { ConfigService } from '@nestjs/config';
 import { S3Client } from '@aws-sdk/client-s3';
 import { S3Service } from '@infra/s3/s3.service';
@@ -10,10 +11,7 @@ describe('Direct S3 upload protocol', () => {
   let s3: S3Service;
 
   beforeAll(async () => {
-    container = await new GenericContainer('adobe/s3mock:4.7.0')
-      .withExposedPorts(9090)
-      .withWaitStrategy(Wait.forHttp('/favicon.ico', 9090))
-      .start();
+    container = await startS3Mock();
     client = new S3Client({
       endpoint: `http://${container.getHost()}:${container.getMappedPort(9090)}`,
       region: 'us-east-1',

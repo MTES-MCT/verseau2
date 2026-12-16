@@ -20,6 +20,8 @@ describe('Sentry APM (isolated Node runtime)', () => {
         cwd: path.resolve(__dirname, '../..'),
         env: {
           ...process.env,
+          // The backend build already type-checks this fixture.
+          TS_NODE_TRANSPILE_ONLY: 'true',
           DATABASE_URL: getPostgresConnectionUri(),
           SENTRY_API_DSN: '',
           SENTRY_WORKER_DSN: '',

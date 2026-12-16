@@ -15,23 +15,15 @@ import { startPostgresContainer, stopPostgresContainer, getPostgresConnectionUri
 describe('DepotRepository - Step History Integration Tests', () => {
   let depotGateway: DepotGateway;
   let dataSource: DataSource;
-  let postgresUri: string;
+  let module: TestingModule;
 
   beforeAll(async () => {
     await startPostgresContainer();
-    postgresUri = getPostgresConnectionUri();
-  }, 60_000);
-
-  afterAll(async () => {
-    await stopPostgresContainer();
-  });
-
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
+    module = await Test.createTestingModule({
       imports: [
         TypeOrmModule.forRoot({
           type: 'postgres',
-          url: postgresUri,
+          url: getPostgresConnectionUri(),
           entities: [DepotEntity, AntivirusAnalysisEntity, UserEntity, ControleEntity, MasaEntity],
           synchronize: true,
         }),
@@ -46,7 +38,11 @@ describe('DepotRepository - Step History Integration Tests', () => {
 
   afterEach(async () => {
     await dataSource.query('TRUNCATE TABLE depot CASCADE');
-    await dataSource.destroy();
+  });
+
+  afterAll(async () => {
+    await module?.close();
+    await stopPostgresContainer();
   });
 
   describe('updateDepot with step changes', () => {
