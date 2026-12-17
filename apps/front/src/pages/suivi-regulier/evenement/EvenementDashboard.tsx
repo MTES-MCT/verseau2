@@ -40,6 +40,10 @@ export const EvenementDashboard = () => {
   );
   const { data: ouvrages = [], isLoading: ouvragesLoading } = useAsyncOuvragesSearch(ouvrageSearch);
   const { data: systemesCollecte = [], isLoading: systemesCollecteLoading } = useAsyncSystemesCollecteSearch(sclSearch);
+  const { data: selectedStations = [] } = useAsyncOuvragesSearch(isScl ? '' : filters.ouvrageDepollutionCode);
+  const { data: selectedSystemesCollecte = [] } = useAsyncSystemesCollecteSearch(
+    isScl ? filters.systemeCollecteCode : '',
+  );
 
   const yearOptions = useMemo(
     () =>
@@ -61,6 +65,12 @@ export const EvenementDashboard = () => {
 
   const ouvragesLoadingCurrent = isScl ? systemesCollecteLoading : ouvragesLoading;
   const currentOuvrageValue = isScl ? filters.systemeCollecteCode : filters.ouvrageDepollutionCode;
+  if (currentOuvrageValue && !ouvragesOptions.some((option) => option.value === currentOuvrageValue)) {
+    const selectedOuvrageName = isScl
+      ? selectedSystemesCollecte.find((s) => s.systemeCollecteCode === currentOuvrageValue)?.systemeCollecteNom
+      : selectedStations.find((o) => o.ouvrageDepollutionCode === currentOuvrageValue)?.ouvrageDepollutionNom;
+    ouvragesOptions.push({ value: currentOuvrageValue, label: selectedOuvrageName || currentOuvrageValue });
+  }
   const hasOuvrageSelected = !!currentOuvrageValue;
   const pointMesureOptions: AutocompleteOption[] = pmos.map((p) => ({
     value: p.pointMesureId.toString(),
@@ -91,7 +101,7 @@ export const EvenementDashboard = () => {
   const handleModeChange = (mode: 'steu' | 'scl') => {
     setOuvrageSearch('');
     setSclSearch('');
-    updateFilter({ mode, typeEvenementCode: '' });
+    updateFilter({ mode });
   };
 
   const steuQuery = {

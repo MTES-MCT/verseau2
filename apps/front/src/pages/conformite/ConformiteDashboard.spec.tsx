@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { ConformiteProvisoire, CURRENT_CONFORMITE_YEAR } from '@lib/dossier';
 import type { ConformiteSclDto, ConformiteSteuDetailDto, ConformiteSteuDto } from '@lib/dossier';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -125,8 +126,12 @@ const makeSteuDetail = (overrides: Partial<ConformiteSteuDetailDto> = {}): Confo
   ...overrides,
 });
 
-function renderPage() {
-  return renderWithQueryClient(<ConformiteDashboard />);
+function renderPage(search = '') {
+  const router = createMemoryRouter([{ path: '/conformite', element: <ConformiteDashboard /> }], {
+    initialEntries: [`/conformite${search}`],
+  });
+  renderWithQueryClient(<RouterProvider router={router} />);
+  return router;
 }
 
 async function selectAutocompleteOption(inputLabel: RegExp, optionLabel: RegExp) {
@@ -186,6 +191,122 @@ describe('ConformiteDashboard', () => {
         writeText: vi.fn(),
       },
     });
+  });
+
+  it('restaure un lien SCL et son libellé lors des navigations arrière et avant', async () => {
+    mockUseAsyncSystemesCollecteSearch.mockImplementation(
+      (search) =>
+        ({
+          data: search === 'SCL002' ? [{ systemeCollecteCode: 'SCL002', systemeCollecteNom: 'Collecteur Gamma' }] : [],
+          isLoading: false,
+        }) as ReturnType<typeof useAsyncSystemesCollecteSearch>,
+    );
+    const router = renderPage(
+      `?mode=scl&systemeCollecteCode=SCL002&year=${CURRENT_CONFORMITE_YEAR}&impact=avec&trancheObligationRfa=20` +
+        '&sortBy=typeScl&sortOrder=DESC&page=3&source=test',
+    );
+    expect(screen.getByRole('combobox', { name: /système de collecte/i })).toHaveValue('Collecteur Gamma');
+    expect(mockUseConformiteScl).toHaveBeenLastCalledWith(
+      {
+        systemeCollecteCode: 'SCL002',
+        year: CURRENT_CONFORMITE_YEAR,
+        impact: 'avec',
+        trancheObligationRfa: '20',
+        sortBy: 'typeScl',
+        sortOrder: 'DESC',
+        page: 3,
+        pageSize: 20,
+      },
+      true,
+    );
+
+    fireEvent.click(screen.getByRole('radio', { name: 'STEU' }));
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+      year: String(CURRENT_CONFORMITE_YEAR),
+      impact: 'avec',
+      trancheObligationRfa: '20',
+      source: 'test',
+    });
+    expect(mockUseConformiteSteu).toHaveBeenLastCalledWith(expect.anything(), false);
+    expect(mockUseConformiteScl).toHaveBeenLastCalledWith(expect.anything(), false);
+
+    await act(() => router.navigate(-1));
+    expect(screen.getByRole('combobox', { name: /système de collecte/i })).toHaveValue('Collecteur Gamma');
+    expect(mockUseConformiteScl).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 3, sortBy: 'typeScl' }),
+      true,
+    );
+    await act(() => router.navigate(1));
+    expect(screen.getByRole('combobox', { name: /station/i })).toHaveValue('');
+  });
+
+  it('synchronise la sélection, la pagination, le tri et les filtres avec l’URL', async () => {
+    mockUseConformiteSteu.mockReturnValue({
+      ...emptySteuResult,
+      data: { data: [makeSteuRow()], total: 45, page: 1, pageSize: 20 },
+    } as unknown as ReturnType<typeof useConformiteSteu>);
+    const router = renderPage('?source=test');
+    const params = () => Object.fromEntries(new URLSearchParams(router.state.location.search));
+    await selectStation();
+    expect(params()).toEqual({
+      source: 'test',
+      ouvrageDepollutionCode: 'STEU001',
+      year: String(CURRENT_CONFORMITE_YEAR - 1),
+    });
+    fireEvent.click(screen.getByRole('link', { name: '2' }));
+    expect(params().page).toBe('2');
+    fireEvent.click(screen.getByRole('button', { name: /^nom$/i }));
+    expect(params()).toMatchObject({ sortBy: 'ouvrageDepollutionNom', sortOrder: 'ASC' });
+    expect(params().page).toBeUndefined();
+    fireEvent.click(screen.getByRole('link', { name: '2' }));
+    fireEvent.change(screen.getByLabelText(/impact/i), { target: { value: 'sans' } });
+    expect(params().page).toBeUndefined();
+    fireEvent.change(screen.getByLabelText(/année/i), { target: { value: String(CURRENT_CONFORMITE_YEAR) } });
+    expect(params()).toEqual({
+      source: 'test',
+      ouvrageDepollutionCode: 'STEU001',
+      year: String(CURRENT_CONFORMITE_YEAR),
+      impact: 'sans',
+      sortBy: 'ouvrageDepollutionNom',
+      sortOrder: 'ASC',
+    });
+    fireEvent.click(screen.getByRole('radio', { name: 'SCL' }));
+    await selectSystemeCollecte();
+    expect(params()).toEqual({
+      source: 'test',
+      mode: 'scl',
+      systemeCollecteCode: 'SCL001',
+      year: String(CURRENT_CONFORMITE_YEAR),
+      impact: 'sans',
+    });
+  });
+
+  it('affiche le code STEU sans libellé et désactive la recherche après effacement', () => {
+    const router = renderPage('?ouvrageDepollutionCode=STEU002&page=2');
+    expect(screen.getByRole('combobox', { name: /station/i })).toHaveValue('STEU002');
+    expect(mockUseConformiteSteu).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ouvrageDepollutionCode: 'STEU002', page: 2 }),
+      true,
+    );
+
+    fireEvent.mouseDown(screen.getByRole('button', { name: /effacer la sélection/i }));
+    expect(router.state.location.search).toBe(`?year=${CURRENT_CONFORMITE_YEAR - 1}`);
+    expect(mockUseConformiteSteu).toHaveBeenLastCalledWith(expect.anything(), false);
+  });
+
+  it('ignore les paramètres invalides et le code du mode inactif', () => {
+    renderPage(
+      '?mode=bad&systemeCollecteCode=SCL001&year=0&impact=bad&trancheObligationRfa=bad&sortBy=typeScl&sortOrder=bad&page=-1',
+    );
+    expect(mockUseConformiteSteu).toHaveBeenLastCalledWith(
+      {
+        year: CURRENT_CONFORMITE_YEAR - 1,
+        page: 1,
+        pageSize: 20,
+      },
+      false,
+    );
+    expect(mockUseConformiteScl).toHaveBeenLastCalledWith(expect.anything(), false);
   });
 
   it('affiche le tableau STEU par défaut', async () => {

@@ -76,6 +76,8 @@ export function ConformiteDashboard() {
 
   const { data: ouvrages = [], isLoading: ouvragesLoading } = useAsyncOuvragesSearch(ouvrageSearch);
   const { data: systemesCollecte = [], isLoading: systemesCollecteLoading } = useAsyncSystemesCollecteSearch(sclSearch);
+  const { data: selectedStations = [] } = useAsyncOuvragesSearch(isScl ? '' : form.ouvrageCode);
+  const { data: selectedSystemesCollecte = [] } = useAsyncSystemesCollecteSearch(isScl ? form.ouvrageCode : '');
 
   const ouvragesOptions: AutocompleteOption[] = isScl
     ? systemesCollecte.map((s) => ({
@@ -88,6 +90,12 @@ export function ConformiteDashboard() {
       }));
 
   const ouvragesLoadingCurrent = isScl ? systemesCollecteLoading : ouvragesLoading;
+  if (form.ouvrageCode && !ouvragesOptions.some((option) => option.value === form.ouvrageCode)) {
+    const name = isScl
+      ? selectedSystemesCollecte.find((s) => s.systemeCollecteCode === form.ouvrageCode)?.systemeCollecteNom
+      : selectedStations.find((o) => o.ouvrageDepollutionCode === form.ouvrageCode)?.ouvrageDepollutionNom;
+    ouvragesOptions.push({ value: form.ouvrageCode, label: name || form.ouvrageCode });
+  }
 
   const handleOuvrageChange = (value: string | null) => {
     const newVal = value ?? '';
@@ -392,6 +400,7 @@ export function ConformiteDashboard() {
 
           <div className={fr.cx('fr-col-12', 'fr-col-md-4', 'fr-col-lg-4')}>
             <SelectAutocomplete
+              key={mode}
               label={isScl ? 'Système de collecte' : 'Station'}
               hintText={ouvragesLoadingCurrent ? 'Recherche en cours...' : 'Saisissez au moins 2 caractères'}
               placeholder={isScl ? 'Rechercher un SCL' : 'Rechercher une station'}

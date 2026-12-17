@@ -40,6 +40,8 @@ export const TransmissionASRetardDashboard = () => {
 
   const { data: ouvrages = [], isLoading: ouvragesLoading } = useAsyncOuvragesSearch(ouvrageSearch);
   const { data: systemesCollecte = [], isLoading: systemesCollecteLoading } = useAsyncSystemesCollecteSearch(sclSearch);
+  const { data: selectedStations = [] } = useAsyncOuvragesSearch(isScl ? '' : filters.ouvrageCode);
+  const { data: selectedSystemesCollecte = [] } = useAsyncSystemesCollecteSearch(isScl ? filters.ouvrageCode : '');
 
   const yearOptions = useMemo(
     () =>
@@ -61,6 +63,12 @@ export const TransmissionASRetardDashboard = () => {
 
   const ouvragesLoadingCurrent = isScl ? systemesCollecteLoading : ouvragesLoading;
   const currentOuvrageValue = filters.ouvrageCode || null;
+  if (currentOuvrageValue && !ouvragesOptions.some((option) => option.value === currentOuvrageValue)) {
+    const selectedOuvrageName = isScl
+      ? selectedSystemesCollecte.find((s) => s.systemeCollecteCode === currentOuvrageValue)?.systemeCollecteNom
+      : selectedStations.find((o) => o.ouvrageDepollutionCode === currentOuvrageValue)?.ouvrageDepollutionNom;
+    ouvragesOptions.push({ value: currentOuvrageValue, label: selectedOuvrageName || currentOuvrageValue });
+  }
   const hasOuvrageSelected = !!filters.ouvrageCode;
 
   const handleOuvrageChange = (value: string | null) => {
@@ -88,8 +96,8 @@ export const TransmissionASRetardDashboard = () => {
     pageSize,
     year: filters.year,
     ...(filters.ouvrageCode ? { ouvrageDepollutionCode: filters.ouvrageCode } : {}),
-    ...(filters.sortBy ? { sortBy: filters.sortBy as TransmissionASRetardSteuSortByValue } : {}),
-    ...(filters.sortOrder ? { sortOrder: filters.sortOrder } : {}),
+    sortBy: filters.sortBy as TransmissionASRetardSteuSortByValue,
+    sortOrder: filters.sortOrder,
   };
 
   const sclQuery = {
@@ -97,8 +105,8 @@ export const TransmissionASRetardDashboard = () => {
     pageSize,
     year: filters.year,
     ...(filters.ouvrageCode ? { systemeCollecteCode: filters.ouvrageCode } : {}),
-    ...(filters.sortBy ? { sortBy: filters.sortBy as TransmissionASRetardSclSortByValue } : {}),
-    ...(filters.sortOrder ? { sortOrder: filters.sortOrder } : {}),
+    sortBy: filters.sortBy as TransmissionASRetardSclSortByValue,
+    sortOrder: filters.sortOrder,
   };
 
   const {
