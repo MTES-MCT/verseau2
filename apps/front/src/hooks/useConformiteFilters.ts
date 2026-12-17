@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { useSearchParams } from 'react-router';
 import type {
   ConformiteSclSortByValue,
   ConformiteSteuSortByValue,
@@ -23,15 +24,38 @@ export interface FilterState {
   sortOrder?: 'ASC' | 'DESC';
 }
 
-const INITIAL_FILTERS: FilterState = {
-  mode: 'steu',
-  year: DEFAULT_CONFORMITE_YEAR.toString(),
-  ouvrageCode: '',
-  trancheObligationRfa: '', // TODO : remove trancheObligationRfa ?
-  impact: '',
-  sortBy: undefined,
-  sortOrder: undefined,
-};
+function readFilters(params: URLSearchParams): FilterState {
+  const mode = params.get('mode') === 'scl' ? 'scl' : 'steu';
+  const schema = mode === 'scl' ? listConformiteScl.query.shape : listConformiteSteu.query.shape;
+  return {
+    mode,
+    year: String(schema.year.safeParse(params.get('year')).data ?? DEFAULT_CONFORMITE_YEAR),
+    ouvrageCode: params.get(mode === 'scl' ? 'systemeCollecteCode' : 'ouvrageDepollutionCode')?.trim() ?? '',
+    trancheObligationRfa: schema.trancheObligationRfa.safeParse(params.get('trancheObligationRfa')).data ?? '',
+    impact: schema.impact.safeParse(params.get('impact')).data ?? '',
+    sortBy: schema.sortBy.safeParse(params.get('sortBy')).data,
+    sortOrder: schema.sortOrder.safeParse(params.get('sortOrder')).data,
+  };
+}
+
+function writeFilters(params: URLSearchParams, { mode, ouvrageCode, ...filters }: FilterState, page: number) {
+  const next = new URLSearchParams(params);
+  const values = {
+    ...filters,
+    mode: mode === 'scl' ? mode : undefined,
+    ouvrageDepollutionCode: mode === 'steu' ? ouvrageCode : undefined,
+    systemeCollecteCode: mode === 'scl' ? ouvrageCode : undefined,
+    page: page === 1 ? undefined : page,
+  };
+  for (const [key, value] of Object.entries(values)) {
+    if (value === '' || value === undefined) {
+      next.delete(key);
+    } else {
+      next.set(key, String(value));
+    }
+  }
+  return next;
+}
 
 function buildSteuQuery(submitted: FilterState, page: number): RouteQuery<typeof listConformiteSteu> {
   return {
@@ -60,8 +84,9 @@ function buildSclQuery(submitted: FilterState, page: number): RouteQuery<typeof 
 }
 
 export function useConformiteFilters() {
-  const [form, setForm] = useState<FilterState>(INITIAL_FILTERS);
-  const [page, setPage] = useState(1);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const form = readFilters(searchParams);
+  const page = listConformiteSteu.query.shape.page.safeParse(searchParams.get('page')).data ?? 1;
   const yearOptions = useMemo(
     () =>
       [CURRENT_CONFORMITE_YEAR, CURRENT_CONFORMITE_YEAR - 1]
@@ -81,25 +106,21 @@ export function useConformiteFilters() {
   const activeResult = form.mode === 'steu' ? steuResult : sclResult;
   const totalPages = activeResult.data ? Math.ceil(activeResult.data.total / PAGE_SIZE) : 0;
 
+  function setPage(nextPage: number) {
+    setSearchParams(writeFilters(searchParams, form, nextPage));
+  }
+
   function updateMode(mode: FilterState['mode']) {
-    setForm((current) => ({
-      ...current,
-      mode,
-      ouvrageCode: '',
-      sortBy: undefined,
-      sortOrder: undefined,
-    }));
-    setPage(1);
+    const updated = { ...form, mode, ouvrageCode: '', sortBy: undefined, sortOrder: undefined };
+    setSearchParams(writeFilters(searchParams, updated, 1));
   }
 
   function updateForm(field: Exclude<keyof FilterState, 'mode' | 'sortBy' | 'sortOrder'>, value: string) {
-    setForm((current) => ({ ...current, [field]: value }));
-    setPage(1);
+    setSearchParams(writeFilters(searchParams, { ...form, [field]: value }, 1));
   }
 
   function setSort(sortBy: SortByValue, sortOrder: 'ASC' | 'DESC') {
-    setForm((current) => ({ ...current, sortBy, sortOrder }));
-    setPage(1);
+    setSearchParams(writeFilters(searchParams, { ...form, sortBy, sortOrder }, 1));
   }
 
   return {
