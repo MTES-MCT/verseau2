@@ -54,19 +54,19 @@ describe('EvenementService', () => {
       masaProviderMock.findPointsMesureBySystemesCollecte.mockResolvedValue(pointsBySystemeCollecte);
 
       await expect(service.listAvailablePointsMesure(['SCL1'])).resolves.toEqual(pointsBySystemeCollecte);
-      expect(masaProviderMock.findPointsMesureBySystemesCollecte).toHaveBeenCalledWith([501]);
+      expect(masaProviderMock.findPointsMesureBySystemesCollecte.mock.calls).toContainEqual([[501]]);
     });
 
     it('returns an empty object when no collection systems are authorized', async () => {
       await expect(service.listAvailablePointsMesure([])).resolves.toEqual({});
-      expect(masaProviderMock.findPointsMesureBySystemesCollecte).not.toHaveBeenCalled();
+      expect(masaProviderMock.findPointsMesureBySystemesCollecte.mock.calls).toHaveLength(0);
     });
 
     it('returns an empty object when authorized codes resolve to no collection systems', async () => {
       masaProviderMock.findSclBatchBySandreCdas.mockResolvedValue([]);
 
       await expect(service.listAvailablePointsMesure(['SCL1'])).resolves.toEqual({});
-      expect(masaProviderMock.findPointsMesureBySystemesCollecte).not.toHaveBeenCalled();
+      expect(masaProviderMock.findPointsMesureBySystemesCollecte.mock.calls).toHaveLength(0);
     });
   });
 
@@ -84,14 +84,16 @@ describe('EvenementService', () => {
       pageSize: 10,
     });
 
-    expect(masaProviderMock.findEvenementSteu).toHaveBeenCalledWith({
-      ouvrageDepollutionIds: [123],
-      startDate: getStartOfYearAsUTCDate(2024),
-      endDate: getStartOfYearAsUTCDate(2025),
-      typeEvenementCodes: DEFAULT_TYPE_EVENEMENT_CODES,
-      page: 1,
-      pageSize: 10,
-    });
+    expect(masaProviderMock.findEvenementSteu.mock.calls).toContainEqual([
+      {
+        ouvrageDepollutionIds: [123],
+        startDate: getStartOfYearAsUTCDate(2024),
+        endDate: getStartOfYearAsUTCDate(2025),
+        typeEvenementCodes: DEFAULT_TYPE_EVENEMENT_CODES,
+        page: 1,
+        pageSize: 10,
+      },
+    ]);
   });
 
   it('passes a single selected event type as an array for STEU', async () => {
@@ -109,14 +111,16 @@ describe('EvenementService', () => {
       pageSize: 10,
     });
 
-    expect(masaProviderMock.findEvenementSteu).toHaveBeenCalledWith({
-      ouvrageDepollutionIds: [123],
-      startDate: getStartOfYearAsUTCDate(2024),
-      endDate: getStartOfYearAsUTCDate(2025),
-      typeEvenementCodes: ['3'],
-      page: 1,
-      pageSize: 10,
-    });
+    expect(masaProviderMock.findEvenementSteu.mock.calls).toContainEqual([
+      {
+        ouvrageDepollutionIds: [123],
+        startDate: getStartOfYearAsUTCDate(2024),
+        endDate: getStartOfYearAsUTCDate(2025),
+        typeEvenementCodes: ['3'],
+        page: 1,
+        pageSize: 10,
+      },
+    ]);
   });
 
   it('passes default event types for SCL when no event type is provided', async () => {
@@ -132,14 +136,16 @@ describe('EvenementService', () => {
       pageSize: 10,
     });
 
-    expect(masaProviderMock.findEvenementScl).toHaveBeenCalledWith({
-      systemeCollecteIds: [456],
-      startDate: getStartOfYearAsUTCDate(2024),
-      endDate: getStartOfYearAsUTCDate(2025),
-      typeEvenementCodes: DEFAULT_TYPE_EVENEMENT_CODES,
-      page: 1,
-      pageSize: 10,
-    });
+    expect(masaProviderMock.findEvenementScl.mock.calls).toContainEqual([
+      {
+        systemeCollecteIds: [456],
+        startDate: getStartOfYearAsUTCDate(2024),
+        endDate: getStartOfYearAsUTCDate(2025),
+        typeEvenementCodes: DEFAULT_TYPE_EVENEMENT_CODES,
+        page: 1,
+        pageSize: 10,
+      },
+    ]);
   });
 
   it('formats STEU export rows before generating csv', async () => {
