@@ -42,6 +42,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- refreshUser only updates state after awaiting getAccessToken().
     refreshUser();
   }, [refreshUser]);
 
