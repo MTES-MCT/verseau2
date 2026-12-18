@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { getControles, getMasa } from '@lib/dossier';
 
@@ -89,7 +91,7 @@ describe('authenticatedFetch', () => {
     const authenticatedFetch = await loadAuthenticatedFetch();
 
     const locationSpy = { href: '' };
-    vi.stubGlobal('location', locationSpy);
+    vi.stubGlobal('window', { location: locationSpy });
 
     vi.mocked(fetch).mockResolvedValueOnce(unauthorized401());
     mockRefreshToken.mockRejectedValueOnce(new Error('refresh failed'));

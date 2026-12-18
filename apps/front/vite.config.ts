@@ -78,6 +78,9 @@ export default defineConfig(({ command, mode }) => {
       exclude: ['@lib/parser', '@lib/dossier', '@lib/shared'],
     },
     test: {
+      // Reuse jsdom's implementation while keeping a fresh VM context per file.
+      pool: 'vmForks',
+      maxWorkers: 4,
       globals: true,
       environment: 'jsdom',
       onConsoleLog: () => false,

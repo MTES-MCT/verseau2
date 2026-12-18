@@ -91,6 +91,8 @@ jobs:
     if: needs.changes.outputs.has_changes == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      NODE_VERSION: 26.15.0
     strategy:
       matrix:
         workspace: ${{ fromJson(needs.changes.outputs.workspaces) }}
@@ -113,17 +115,40 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # Restore the pinned toolchain and dependencies in a single download.
+      # Only use exact matches: pnpm is selected by packageManager in package.json.
+      - name: Cache frontend tools and dependencies
+        if: matrix.workspace == 'front'
+        id: front-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.tool_cache }}/node/${{ env.NODE_VERSION }}
+            ~/setup-pnpm
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
+          key: front-${{ runner.os }}-${{ runner.arch }}-${{ env.NODE_VERSION }}-${{ hashFiles('package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
+
+      - name: Use cached pnpm
+        if: steps.front-cache.outputs.cache-hit == 'true'
+        run: |
+          echo "$HOME/setup-pnpm/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "PNPM_HOME=$HOME/setup-pnpm/node_modules/.bin" >> "$GITHUB_ENV"
+
       - name: Install pnpm
+        if: steps.front-cache.outputs.cache-hit != 'true'
         uses: pnpm/action-setup@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 26.15.0
-          cache: pnpm
+          node-version: ${{ env.NODE_VERSION }}
+          cache: ${{ matrix.workspace != 'front' && 'pnpm' || '' }}
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Cache node_modules
+        if: matrix.workspace != 'front'
         uses: actions/cache@v4
         id: cache-node-modules
         with:
