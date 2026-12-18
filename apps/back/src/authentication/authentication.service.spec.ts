@@ -385,7 +385,51 @@ describe('AuthenticationService', () => {
 
       await expect(service.refreshTokens(mockRefreshToken, 'user-123')).rejects.toThrow(UnauthorizedException);
 
-      expect(mockLogger.error).toHaveBeenCalledWith('OIDC refresh token grant failed', error);
+      expect(mockLogger.error).toHaveBeenCalledWith('OIDC refresh token grant failed', {
+        statusCode: 503,
+        oauthError: 'temporarily_unavailable',
+      });
+    });
+
+    it('logs provider diagnostics for invalid_client without exposing the response body or cookies', async () => {
+      const error = Object.assign(Object.create(ResponseBodyError.prototype) as Error, {
+        error: 'invalid_client',
+        status: 401,
+        error_description: 'Invalid client credentials.',
+        cause: { refresh_token: mockRefreshToken },
+        response: new Response(null, {
+          headers: { 'x-request-id': 'req-123', 'x-correlation-id': 'corr-456', 'set-cookie': 'session=secret' },
+        }),
+      });
+      (refreshTokenGrant as jest.Mock).mockRejectedValue(error);
+
+      await expect(service.refreshTokens(mockRefreshToken, 'user-123')).rejects.toThrow(UnauthorizedException);
+
+      expect(mockLogger.error).toHaveBeenCalledWith('OIDC refresh token grant failed', {
+        statusCode: 401,
+        oauthError: 'invalid_client',
+        oauthErrorDescription: 'Invalid client credentials',
+        providerRequestId: 'req-123',
+        providerCorrelationId: 'corr-456',
+      });
+    });
+
+    it('redacts unrecognized provider descriptions and malformed request IDs', async () => {
+      const error = Object.assign(Object.create(ResponseBodyError.prototype) as Error, {
+        error: 'invalid_grant',
+        status: 400,
+        error_description: `Rejected refresh token ${mockRefreshToken}`,
+        response: new Response(null, { headers: { 'x-request-id': 'Bearer secret' } }),
+      });
+      (refreshTokenGrant as jest.Mock).mockRejectedValue(error);
+
+      await expect(service.refreshTokens(mockRefreshToken, 'user-123')).rejects.toThrow(UnauthorizedException);
+
+      expect(mockLogger.warn).toHaveBeenCalledWith('OIDC refresh token grant failed', {
+        statusCode: 400,
+        oauthError: 'invalid_grant',
+        oauthErrorDescription: '[redacted]',
+      });
     });
 
     it('refuse le renouvellement lorsque les droits ont été retirés', async () => {
