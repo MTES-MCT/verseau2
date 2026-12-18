@@ -17,6 +17,7 @@ import { MasaIpGuard } from './masaIp.guard';
 describe('MasaController throttling', () => {
   let app: INestApplication<App>;
   const masaService = createMock<MasaService>();
+  const logger = createMock<LoggerService>();
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
@@ -24,7 +25,7 @@ describe('MasaController throttling', () => {
       controllers: [MasaController],
       providers: [
         { provide: MasaService, useValue: masaService },
-        { provide: LoggerService, useValue: createMock<LoggerService>() },
+        { provide: LoggerService, useValue: logger },
         { provide: APP_GUARD, useClass: ThrottlerGuard },
       ],
     })
@@ -78,5 +79,6 @@ describe('MasaController throttling', () => {
       .expect(429)
       .expect('Retry-After', /\d+/);
     expect(processRetour).toHaveBeenCalledTimes(60);
+    expect(logger.log).toHaveBeenCalledWith('Processing MASA webhook', { depotId: payload.verseau2DepotId, ...payload });
   });
 });
