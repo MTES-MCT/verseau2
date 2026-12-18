@@ -164,12 +164,7 @@ jobs:
         # Always validate the frozen lockfile, even after an exact cache hit.
         run: pnpm install --frozen-lockfile
 
-      - name: Build and test front
-        if: matrix.workspace == 'front'
-        run: pnpm exec concurrently --names build,test "pnpm --filter front build" "pnpm --filter front test"
-
       - name: Build ${{ matrix.workspace }}
-        if: matrix.workspace != 'front'
         run: pnpm --filter ${{ matrix.workspace }} run --if-present build
 
       - name: Cache backend Jest transforms
@@ -186,7 +181,7 @@ jobs:
         run: pnpm --filter back test:ci --cacheDirectory="$RUNNER_TEMP/jest-back"
 
       - name: Run tests
-        if: matrix.workspace != 'back' && matrix.workspace != 'front'
+        if: matrix.workspace != 'back'
         run: pnpm --filter ${{ matrix.workspace }} run --if-present test
 
   antivirus:

@@ -79,7 +79,7 @@ export default defineConfig(({ command, mode }) => {
     },
     test: {
       // Reuse jsdom's implementation while keeping a fresh VM context per file.
-      pool: 'vmThreads',
+      pool: 'vmForks',
       maxWorkers: 4,
       globals: true,
       environment: 'jsdom',
