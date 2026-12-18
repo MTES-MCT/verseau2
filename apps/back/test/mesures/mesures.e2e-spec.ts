@@ -295,6 +295,40 @@ describe('MesuresController (e2e)', () => {
     });
   });
 
+  describe.each([
+    {
+      path: '/mesures/ouvrages',
+      search: 'steu_test',
+      expected: { ouvrageDepollutionCode: STEU_SANDRE_CDA, ouvrageDepollutionNom: null },
+    },
+    {
+      path: '/mesures/systemes-collecte',
+      search: 'collecteur',
+      expected: { systemeCollecteCode: 'SCL_TEST_001', systemeCollecteNom: 'Collecteur Test' },
+    },
+  ])('GET $path - national search', ({ path, search, expected }) => {
+    it('requires authentication and a search term of at least two characters', async () => {
+      const api = request(app.getHttpServer());
+      await api.get(path).query({ scope: 'national', search }).expect(401);
+      jest.spyOn(authService, 'validateToken').mockResolvedValue(mockUser({ itvCdn: null }));
+      await api.get(path).set('Cookie', 'access_token=token').query({ scope: 'national' }).expect(400);
+      await api.get(path).set('Cookie', 'access_token=token').query({ scope: 'national', search: ' a ' }).expect(400);
+    });
+
+    it('allows unassigned users to search only with explicit national scope', async () => {
+      await seedSteu(dataSource, STEU_CDN, STEU_SANDRE_CDA);
+      await seedScl(dataSource, SCL_CDN, 'SCL_TEST_001', 'Collecteur Test');
+      jest.spyOn(authService, 'validateToken').mockResolvedValue(mockUser({ itvCdn: null }));
+      const api = request(app.getHttpServer());
+      await api.get(path).set('Cookie', 'access_token=token').query({ search }).expect(403);
+      await api
+        .get(path)
+        .set('Cookie', 'access_token=token')
+        .query({ scope: 'national', search })
+        .expect(200, [expected]);
+    });
+  });
+
   describe('GET /mesures/ouvrages - authorization', () => {
     it('returns 401 when no access token is provided', () => {
       return request(app.getHttpServer()).get('/mesures/ouvrages').expect(401);

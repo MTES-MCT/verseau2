@@ -13,6 +13,8 @@
     "dev:container": "sh devops/local/start-dev.sh",
     "dev:back": "pnpm --filter back dev",
     "dev:front": "pnpm --filter front dev",
+    "migration:generate": "pnpm --filter back migration:generate",
+    "test:migration": "pnpm --filter back test:migration",
     "test:e2e": "pnpm --filter e2e test:e2e",
     "test:e2e:open": "pnpm --filter e2e test:e2e:open",
     "prepare": "husky",

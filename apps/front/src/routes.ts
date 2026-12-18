@@ -6,6 +6,7 @@ export const AppRoutes = {
   CONTROLE: '/controle/:depotId',
   DEPOT_UPLOAD: '/depot/upload',
   DEPOT_DOWNLOAD: '/depot/download',
+  DEPOT_EXPORTS: '/depot/download/exports',
   DEPOT_DETAILS: '/depot/details',
   REFERENTIEL: '/referentiel',
   REFERENTIEL_POINTS_DE_MESURE: '/referentiel/points-de-mesure',

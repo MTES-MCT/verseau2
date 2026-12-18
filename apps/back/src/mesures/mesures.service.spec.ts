@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { CsvGenerator } from '@shared/csv/csv.types';
 import { MesuresService } from './mesures.service';
 import { MasaProvider } from '@masa/masa.provider';
+import { RoseauGateway } from '@referentiel/roseau/roseau.gateway';
 import type { MesureRow } from '@masa/masa.dto';
 import { PaginatedExportService } from '@shared/csv/paginatedExport.service';
 import { EvenementService } from '../suivi-regulier/evenement/evenement.service';
@@ -71,6 +72,7 @@ describe('MesuresService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         MesuresService,
+        { provide: RoseauGateway, useValue: { searchOuvrages: jest.fn() } },
         PaginatedExportService,
         {
           provide: MasaProvider,

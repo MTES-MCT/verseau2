@@ -13,6 +13,7 @@ import type { MasaProvider } from '@masa/masa.provider';
 import { createMock, DeepMocked } from '@golevelup/ts-jest';
 import { createHash } from 'node:crypto';
 import { addAbortSignal, Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
 // ============= Infrastructure Mocks =============
 
 /**
@@ -66,6 +67,10 @@ export class S3TestMock implements S3 {
     }
     await Promise.resolve();
     return file;
+  }
+
+  async uploadStream(key: string, stream: Readable, contentType: string): Promise<void> {
+    await this.upload(key, await buffer(stream), contentType);
   }
 
   downloadStream(key: string, signal?: AbortSignal): Promise<{ stream: Readable; size: number }> {
@@ -509,6 +514,7 @@ export class AgenceEauClientTestMock {
  */
 export class MasaProviderTestMock {
   private readonly agContact: Agent = {
+    agCdn: 700,
     principalIdentifiant: 1000,
     intervenantId: 100,
     nom: 'Doe',

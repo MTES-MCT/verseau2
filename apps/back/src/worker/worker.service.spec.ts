@@ -15,6 +15,9 @@ import { WorkerService } from './worker.service';
 import type { DepotUploadService } from '@dossier/depot/depotUpload.service';
 import { EmailTemplate } from '@notification/notification';
 import { performance } from 'node:perf_hooks';
+import type { AutosurveillanceExportProcessorService } from './autosurveillanceExport/autosurveillanceExportProcessor.service';
+
+const exportQueues = new Set([QueueName.start_export_xml, QueueName.poll_export_xml, QueueName.cleanup_export_xml]);
 
 describe('WorkerService', () => {
   const queueNames = Object.values(QueueName);
@@ -22,6 +25,7 @@ describe('WorkerService', () => {
     id: string;
     data: {
       depotId?: string;
+      exportId?: string;
       template?: EmailTemplate;
       params?: { depotId?: string; to?: string };
       correlationId?: string;
@@ -74,6 +78,7 @@ describe('WorkerService', () => {
       cls,
       logger as unknown as LoggerService,
       { cleanup } as unknown as DepotUploadService,
+      { process } as unknown as AutosurveillanceExportProcessorService,
       { process: scan } as unknown as AntivirusProcessorService,
     );
 
@@ -123,6 +128,7 @@ describe('WorkerService', () => {
       id: 'job_1',
       data: {
         depotId: 'dep_1',
+        exportId: 'export_1',
         template: EmailTemplate.RAPPORT,
         params: { depotId: 'dep_1' },
         correlationId: 'cid_1',
@@ -136,7 +142,7 @@ describe('WorkerService', () => {
     const context = {
       queueName,
       jobId: 'job_1',
-      depotId: 'dep_1',
+      ...(exportQueues.has(queueName) ? { exportId: 'export_1' } : { depotId: 'dep_1' }),
       ...(queueName === QueueName.email ? { template: EmailTemplate.RAPPORT } : {}),
       retryCount: 1,
       retryLimit: 2,
@@ -150,7 +156,7 @@ describe('WorkerService', () => {
       retryOutcome: 'retry_expected',
       error,
     });
-    const level = queueName === QueueName.controle_sandre_poll ? 'debug' : 'log';
+    const level = [QueueName.controle_sandre_poll, QueueName.poll_export_xml].includes(queueName) ? 'debug' : 'log';
     expect(logger[level]).toHaveBeenCalledTimes(1);
     expect(logger[level]).toHaveBeenCalledWith('Job processing started', context);
     expect(runWith).toHaveBeenCalledWith({ correlationId: 'cid_1', jobContext: context }, expect.any(Function));
@@ -159,6 +165,9 @@ describe('WorkerService', () => {
     }
     if (queueName === QueueName.antivirus_scan) {
       expect(scan).toHaveBeenCalledWith({ ...job.data, isFinalAttempt: false });
+    }
+    if (exportQueues.has(queueName)) {
+      expect(process).toHaveBeenCalledWith(queueName, job, false);
     }
   });
 
@@ -171,17 +180,17 @@ describe('WorkerService', () => {
     await handler([
       {
         id: 'job_1',
-        data: { depotId: 'dep_1', template: EmailTemplate.RAPPORT, params: { depotId: 'dep_1' } },
+        data: { depotId: 'dep_1', exportId: 'export_1', template: EmailTemplate.RAPPORT, params: { depotId: 'dep_1' } },
         retryCount: 0,
         retryLimit: 2,
       },
     ]);
 
-    const level = queueName === QueueName.controle_sandre_poll ? 'debug' : 'log';
+    const level = [QueueName.controle_sandre_poll, QueueName.poll_export_xml].includes(queueName) ? 'debug' : 'log';
     const context = {
       queueName,
       jobId: 'job_1',
-      depotId: 'dep_1',
+      ...(exportQueues.has(queueName) ? { exportId: 'export_1' } : { depotId: 'dep_1' }),
       ...(queueName === QueueName.email ? { template: EmailTemplate.RAPPORT } : {}),
       retryCount: 0,
       retryLimit: 2,

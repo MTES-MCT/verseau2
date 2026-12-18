@@ -62,11 +62,14 @@ _Grows over time but should stay concise and reusable._
 
 ### End of session
 
-1. Add reusable findings to the relevant `.agent-memory/lessons/<topic>.md`, reading the matching sections before editing. Reuse broad topics; keep specific subjects as lesson headings, with 1–3 sentences per lesson and roughly 100 lines per topic. Label feature-branch or environment-specific observations.
+Most sessions don’t need a lesson. Record a finding only if it’s new, durable, and likely to change how a future agent handles a different task. Skip routine implementation details, one-off debugging notes, and anything already documented. If a finding improves an existing lesson, update that lesson instead of adding another.
+
+1. If there’s a lesson to record, read the matching sections in `.agent-memory/lessons/<topic>.md` before editing. Reuse broad topics; keep specific subjects as lesson headings, with 1–3 sentences per lesson and roughly 100 lines per topic. Label feature-branch or environment-specific observations.
 2. Maintain links and one-line selection cues in `.agent-memory/lessons-learned.md` when topics are added, renamed, removed, or change scope.
 3. Update affected Layer 1 references when verified code or configuration changes make them stale.
 
 ## Critical Rules
 
 - Use pnpm, not npm or yarn
+- Never create or change PostgreSQL migrations during feature development. Load the [defer-postgres-migrations skill](.claude/skills/defer-postgres-migrations/SKILL.md) when working on schema changes. A separate script generates migrations once the feature is ready to merge.
 - Run the relevant tests/checks before considering your task finished; if they cannot be run, state why

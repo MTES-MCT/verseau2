@@ -28,6 +28,7 @@ export const createS3Providers = () => [
         requestHandler: {
           connectionTimeout: 10000,
           requestTimeout: 120000,
+          throwOnRequestTimeout: true,
         },
         maxAttempts: 3,
         forcePathStyle: true,

@@ -39,6 +39,13 @@ export function resolvePgBossConnectionTimeoutMillis(configService: ConfigServic
   return timeout;
 }
 
+const exportProcessingOptions: QueueOptions = {
+  expireInSeconds: 180,
+  retryLimit: 3,
+  retryDelay: 15,
+  retryBackoff: true,
+};
+
 const queueOptions: Partial<Record<QueueName, QueueOptions>> = {
   [QueueName.antivirus_scan]: antivirusScanOptions(),
   [QueueName.process_file]: processFileOptions(),
@@ -50,13 +57,16 @@ const queueOptions: Partial<Record<QueueName, QueueOptions>> = {
     expireInSeconds: 60, // 1 minute
     retryLimit: 2,
   },
+  [QueueName.start_export_xml]: exportProcessingOptions,
+  [QueueName.poll_export_xml]: exportProcessingOptions,
+  [QueueName.cleanup_export_xml]: { retryLimit: 10, retryDelay: 60, retryBackoff: true, retryDelayMax: 3600 },
 };
 
 /**
  * Create and initialize all required queues
  */
 async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: string, notify = false): Promise<void> {
-  const initializeQueue = async (queueName: QueueName) => {
+  const createQueue = async (queueName: QueueName) => {
     try {
       const resolvedName = resolveQueueName(queueName, prefix);
       const options = queueOptions[queueName];
@@ -64,7 +74,10 @@ async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: st
 
       // Omitting deadLetter on update preserves the setting on an existing queue.
       const updates =
-        queueName === QueueName.process_file || queueName === QueueName.antivirus_scan
+        queueName === QueueName.process_file ||
+        queueName === QueueName.antivirus_scan ||
+        queueName === QueueName.start_export_xml ||
+        queueName === QueueName.poll_export_xml
           ? { ...options, deadLetter: null }
           : options;
       if (updates) {
@@ -78,7 +91,7 @@ async function initializeQueues(boss: PgBoss, logger: LoggerService, prefix?: st
     }
   };
 
-  await Promise.all(Object.values(QueueName).map(initializeQueue));
+  await Promise.all(Object.values(QueueName).map(createQueue));
 }
 
 export const queueProvider = {

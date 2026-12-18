@@ -205,6 +205,7 @@ export interface ItvCdnByRfa {
 
 /** Agent résolu par le login Orion correspondant à l'email Cerbère, avec ses coordonnées AG. */
 export interface Agent {
+  agCdn: number;
   intervenantId: number;
   principalIdentifiant: number;
   mail: string | null;

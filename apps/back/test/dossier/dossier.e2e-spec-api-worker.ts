@@ -250,6 +250,7 @@ describe('Dossier E2E - Real Queue Processing', () => {
           DDL_SYNC: 'true',
           QUEUE_PREFIX: '',
           MASA_API_KEY: 'private-token',
+          VERSEAU_API_MOCK: 'true',
           // Exercise the injected scanner even when the local environment enables bypass.
           ANTIVIRUS_BYPASS: 'false',
         }),

@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { RoseauGateway, TlrefCode } from './roseau.gateway';
+import type { OuvrageTypeValue } from '@lib/dossier';
+import { RoseauGateway, TlrefCode, type OuvrageSearchResult } from './roseau.gateway';
 import { AgaEntity } from './entities/aga.entity';
 import { SclEntity } from './entities/scl.entity';
 import { SteuEntity } from './entities/steu.entity';
@@ -79,6 +80,23 @@ export class RoseauRepository implements RoseauGateway {
 
   async findSteu(): Promise<SteuEntity[]> {
     return this.steuRepository.find();
+  }
+
+  searchOuvrages(typeOuvrage: OuvrageTypeValue, search: string): Promise<OuvrageSearchResult[]> {
+    const catalogue =
+      typeOuvrage === 'steu'
+        ? 'SELECT steu_sandre_cda AS code, steu_nom_lb AS nom FROM roseau.steu'
+        : 'SELECT scl_sandre_cda AS code, scl_lb AS nom FROM roseau.scl';
+    const repository = typeOuvrage === 'steu' ? this.steuRepository : this.sclRepository;
+    return repository.query<OuvrageSearchResult[]>(
+      `SELECT trim(code) AS "codeSandre", trim(nom) AS nom
+       FROM (${catalogue}) ouvrages
+       WHERE trim(code) <> ''
+         AND (strpos(lower(code), lower($1)) > 0 OR strpos(lower(nom), lower($1)) > 0)
+       ORDER BY nom NULLS LAST, code
+       LIMIT 20`,
+      [search],
+    );
   }
 
   async findAgenceEauNomBySteuCode(ouvrageDepollutionCode: string): Promise<string | null> {

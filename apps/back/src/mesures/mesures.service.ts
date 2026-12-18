@@ -1,5 +1,6 @@
 import { Inject, Injectable, LOG_LEVELS } from '@nestjs/common';
 import { MasaProvider } from '@masa/masa.provider';
+import { RoseauGateway } from '@referentiel/roseau/roseau.gateway';
 import {
   buildPointDeMesure,
   MesuresGraphItemDto,
@@ -29,6 +30,8 @@ import { PaginatedExportService } from '@shared/csv/paginatedExport.service';
 import { TraceCalls } from '@shared/logger/traceCalls.decorator';
 import { EvenementService, ListEvenementSteuOptions } from '../suivi-regulier/evenement/evenement.service';
 
+type OuvrageScope = string[] | 'national';
+
 export interface ListMesuresOptions extends PaginationQuery {
   ouvrageType: OuvrageTypeValue;
   authorizedSteuCdas: string[];
@@ -49,6 +52,7 @@ export interface ListMesuresOptions extends PaginationQuery {
 export class MesuresService {
   constructor(
     private readonly masaProvider: MasaProvider,
+    @Inject(RoseauGateway) private readonly roseau: RoseauGateway,
     private readonly paginatedExportService: PaginatedExportService,
     @Inject(CsvGenerator) private readonly csvGenerator: CsvGenerator,
     private readonly evenementService: EvenementService,
@@ -177,37 +181,35 @@ export class MesuresService {
   }
 
   @TraceCalls(LOG_LEVELS[2])
-  async listOuvrages(authorizedSteuCdas: string[], search?: string): Promise<SteuWithName[]> {
-    if (authorizedSteuCdas.length === 0) {
+  async listOuvrages(scope: OuvrageScope, search?: string): Promise<SteuWithName[]> {
+    if (!search) {
+      return scope === 'national' || !scope.length ? [] : this.masaProvider.findSteuWithNamesBySandreCdas(scope);
+    }
+    const term = search.trim();
+    if (term.length < 2) {
       return [];
     }
-
-    if (search) {
-      const normalizedLabel = search.trim();
-      if (normalizedLabel.length < 2) {
-        return [];
-      }
-      return this.masaProvider.findSteuWithNamesBySandreCdasAndLabel(authorizedSteuCdas, normalizedLabel);
+    if (scope === 'national') {
+      const rows = await this.roseau.searchOuvrages('steu', term);
+      return rows.map(({ codeSandre, nom }) => ({ ouvrageDepollutionCode: codeSandre, ouvrageDepollutionNom: nom }));
     }
-
-    return this.masaProvider.findSteuWithNamesBySandreCdas(authorizedSteuCdas);
+    return scope.length ? this.masaProvider.findSteuWithNamesBySandreCdasAndLabel(scope, term) : [];
   }
 
   @TraceCalls(LOG_LEVELS[2])
-  async listSystemesCollecte(authorizedSclCdas: string[], search?: string): Promise<SclWithName[]> {
-    if (authorizedSclCdas.length === 0) {
+  async listSystemesCollecte(scope: OuvrageScope, search?: string): Promise<SclWithName[]> {
+    if (!search) {
+      return scope === 'national' || !scope.length ? [] : this.masaProvider.findSclWithNamesBySandreCdas(scope);
+    }
+    const term = search.trim();
+    if (term.length < 2) {
       return [];
     }
-
-    if (search) {
-      const normalizedLabel = search.trim();
-      if (normalizedLabel.length < 2) {
-        return [];
-      }
-      return this.masaProvider.findSclWithNamesBySandreCdasAndLabel(authorizedSclCdas, normalizedLabel);
+    if (scope === 'national') {
+      const rows = await this.roseau.searchOuvrages('scl', term);
+      return rows.map(({ codeSandre, nom }) => ({ systemeCollecteCode: codeSandre, systemeCollecteNom: nom }));
     }
-
-    return this.masaProvider.findSclWithNamesBySandreCdas(authorizedSclCdas);
+    return scope.length ? this.masaProvider.findSclWithNamesBySandreCdasAndLabel(scope, term) : [];
   }
 
   @TraceCalls(LOG_LEVELS[2])

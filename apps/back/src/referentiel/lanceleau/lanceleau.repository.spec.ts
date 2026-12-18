@@ -52,6 +52,7 @@ describe('LanceleauRepository', () => {
       raw: [{ ag_pr_cdn: 1000 }],
       entities: [
         createMock<AgEntity>({
+          agCdn: 700,
           itvCdn: 100,
           prCdn: 1000,
           agMailLb: '  contact-ag@example.com  ',
@@ -62,6 +63,7 @@ describe('LanceleauRepository', () => {
     });
 
     await expect(repository.findAgentByOrionLogin('  User@Example.com  ')).resolves.toEqual({
+      agCdn: 700,
       intervenantId: 100,
       principalIdentifiant: 1000,
       mail: 'contact-ag@example.com',
@@ -113,6 +115,7 @@ describe('LanceleauRepository', () => {
       raw: [{ ag_pr_cdn: 1000 }],
       entities: [
         createMock<AgEntity>({
+          agCdn: 700,
           itvCdn: 100,
           prCdn: 1000,
           agMailLb: value,
@@ -123,6 +126,7 @@ describe('LanceleauRepository', () => {
     });
 
     await expect(repository.findAgentByOrionLogin('user@example.com')).resolves.toEqual({
+      agCdn: 700,
       intervenantId: 100,
       principalIdentifiant: 1000,
       mail: null,

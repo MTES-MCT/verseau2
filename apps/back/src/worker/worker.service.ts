@@ -18,6 +18,8 @@ import { DiffusionRapportProcessorService } from './diffusionRapport/diffusionRa
 import { MasaWebhookProcessorService } from './masa/masaWebhookProcessor.service';
 import { EmailProvider } from '@notification/email.provider';
 import { DepotUploadService } from '@dossier/depot/depotUpload.service';
+import type { ExportJobData } from '@dossier/autosurveillanceExport/autosurveillanceExport.gateway';
+import { AutosurveillanceExportProcessorService } from './autosurveillanceExport/autosurveillanceExportProcessor.service';
 
 @Injectable()
 export class WorkerService implements OnModuleInit {
@@ -32,6 +34,9 @@ export class WorkerService implements OnModuleInit {
     [QueueName.controle_sandre_poll]: { batchSize: 1 },
     [QueueName.process_after_masa_webhook]: { batchSize: 1 },
     [QueueName.diffusion_rapport]: { batchSize: 1 },
+    [QueueName.start_export_xml]: { batchSize: 1 },
+    [QueueName.poll_export_xml]: { batchSize: 1 },
+    [QueueName.cleanup_export_xml]: { batchSize: 1 },
   };
 
   constructor(
@@ -47,6 +52,7 @@ export class WorkerService implements OnModuleInit {
     private readonly cls: ClsService<CustomClsStore>,
     private readonly logger: LoggerService,
     private readonly depotUploadService: DepotUploadService,
+    private readonly exportProcessor: AutosurveillanceExportProcessorService,
     private readonly antivirusProcessorService: AntivirusProcessorService,
   ) {
     this.logger.setContext(WorkerService.name);
@@ -58,6 +64,24 @@ export class WorkerService implements OnModuleInit {
       const options = { ...(config ?? { batchSize: 1 }), includeMetadata: true };
 
       switch (queueName) {
+        case QueueName.start_export_xml:
+        case QueueName.poll_export_xml:
+        case QueueName.cleanup_export_xml:
+          await this.queueService.work<ExportJobData>(queueName, options, async ([job]) => {
+            const context = this.createJobContext(queueName, job, { exportId: job.data.exportId });
+            return await this.cls.runWith({ correlationId: job.data.correlationId, jobContext: context }, async () => {
+              const level = queueName === QueueName.poll_export_xml ? 'debug' : 'log';
+              const startedAt = this.logJobStarted(context, level);
+              try {
+                await this.exportProcessor.process(queueName, job, isFinalAttempt(job));
+                this.logJobCompleted(context, startedAt, level);
+              } catch (error: unknown) {
+                this.logJobFailed(context, startedAt, error);
+                throw error;
+              }
+            });
+          });
+          break;
         case QueueName.antivirus_scan:
           await this.queueService.work<FichierDeDepot & { correlationId?: string }>(
             queueName,
@@ -302,12 +326,13 @@ export class WorkerService implements OnModuleInit {
   private createJobContext(
     queueName: QueueName,
     job: QueueJob<unknown>,
-    metadata: Pick<JobLogContext, 'depotId' | 'template'>,
+    metadata: Pick<JobLogContext, 'depotId' | 'exportId' | 'template'>,
   ): JobLogContext {
     return {
       queueName,
       jobId: job.id,
       ...(metadata.depotId === undefined ? {} : { depotId: metadata.depotId }),
+      ...(metadata.exportId === undefined ? {} : { exportId: metadata.exportId }),
       ...(metadata.template === undefined ? {} : { template: metadata.template }),
       ...(job.retryCount === undefined ? {} : { retryCount: job.retryCount, attempt: job.retryCount + 1 }),
       ...(job.retryLimit === undefined ? {} : { retryLimit: job.retryLimit }),

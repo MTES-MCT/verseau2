@@ -8,6 +8,7 @@ import {
   S3Client,
   S3ServiceException,
 } from '@aws-sdk/client-s3';
+import { Upload } from '@aws-sdk/lib-storage';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { addAbortSignal, Readable } from 'node:stream';
 import { S3 } from './s3';
@@ -34,6 +35,17 @@ export class S3Service implements S3 {
     });
 
     await this.s3Client.send(command);
+  }
+
+  async uploadStream(key: string, body: Readable, contentType: string, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    // Keep at most one part in flight and wait for an in-flight S3 write to settle before retrying.
+    await new Upload({
+      client: this.s3Client,
+      params: { Bucket: this.bucket, Key: key, Body: addAbortSignal(signal, body), ContentType: contentType },
+      queueSize: 1,
+    }).done();
+    signal.throwIfAborted();
   }
 
   async createUploadUrl(key: string, expiresIn: number, size: number): Promise<string> {
@@ -75,31 +87,17 @@ export class S3Service implements S3 {
     );
   }
 
-  async delete(key: string): Promise<void> {
-    await this.s3Client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+  async delete(key: string, signal?: AbortSignal): Promise<void> {
+    await this.s3Client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }), { abortSignal: signal });
   }
 
   async download(key: string): Promise<Buffer> {
-    const command = new GetObjectCommand({
-      Bucket: this.bucket,
-      Key: key,
-    });
-
-    const response = await this.s3Client.send(command);
-
-    if (!response.Body) {
-      throw new Error(`Object not found: ${key}`);
+    const { stream } = await this.downloadStream(key);
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : new Uint8Array(chunk));
     }
-
-    if (response.Body instanceof Readable) {
-      const chunks: Uint8Array[] = [];
-      for await (const chunk of response.Body) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : new Uint8Array(chunk));
-      }
-      return Buffer.concat(chunks);
-    } else {
-      throw new Error('Unexpected response body type');
-    }
+    return Buffer.concat(chunks);
   }
 
   async downloadStream(key: string, signal?: AbortSignal): Promise<{ stream: Readable; size: number }> {

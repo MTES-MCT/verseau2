@@ -18,6 +18,9 @@ import { DiffusionRapportProcessorService } from './diffusionRapport/diffusionRa
 import { RapportPdfGeneratorService } from '@dossier/rapport/rapportPdfGenerator.service';
 import { MasaModule } from '@masa/masa.module';
 import { MonitoringModule } from '../monitoring/monitoring.module';
+import { AutosurveillanceExportPersistenceModule } from '@dossier/autosurveillanceExport/autosurveillanceExportPersistence.module';
+import { verseauExportFactory } from '@dossier/autosurveillanceExport/verseauExport.factory';
+import { AutosurveillanceExportProcessorService } from './autosurveillanceExport/autosurveillanceExportProcessor.service';
 import { DepotUploadGateway } from '@dossier/depot/depotUpload.gateway';
 import { DepotUploadRepository } from '@dossier/depot/depotUpload.repository';
 
@@ -30,6 +33,7 @@ import { DepotUploadRepository } from '@dossier/depot/depotUpload.repository';
     ReferentielModule,
     UserModule,
     MasaModule,
+    AutosurveillanceExportPersistenceModule,
   ],
   providers: [
     // DossierModule keeps its upload transaction port private; reuse the stateless adapter here.
@@ -45,6 +49,8 @@ import { DepotUploadRepository } from '@dossier/depot/depotUpload.repository';
     MasaWebhookProcessorService,
     DiffusionRapportProcessorService,
     RapportPdfGeneratorService,
+    AutosurveillanceExportProcessorService,
+    verseauExportFactory,
   ],
 })
 export class WorkerModule {}

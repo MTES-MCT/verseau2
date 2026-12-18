@@ -56,6 +56,7 @@ describe('SftpAgentVerseauProcessorService', () => {
 
     mockMasaProvider = createMock<MasaProvider>();
     mockMasaProvider.findAgentByOrionLogin.mockResolvedValue({
+      agCdn: 700,
       principalIdentifiant: 1000,
       intervenantId: 100,
       nom: 'Doe',
@@ -161,6 +162,7 @@ describe('SftpAgentVerseauProcessorService', () => {
       contact
         ? {
             ...contact,
+            agCdn: 700,
             principalIdentifiant: 1000,
             intervenantId: 100,
             mail: 'contact-ag@example.com',
@@ -182,6 +184,7 @@ describe('SftpAgentVerseauProcessorService', () => {
 
   it.each([null, ''])('sends the file when the AG name is complete even if the email is %j', async (mail) => {
     mockMasaProvider.findAgentByOrionLogin.mockResolvedValue({
+      agCdn: 700,
       principalIdentifiant: 1000,
       intervenantId: 100,
       nom: '  Doe  ',

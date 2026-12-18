@@ -103,6 +103,7 @@ describe('Downstream jobs trust upstream antivirus scanning', () => {
     );
     const masaProvider = createMock<MasaProvider>();
     masaProvider.findAgentByOrionLogin.mockResolvedValue({
+      agCdn: 700,
       principalIdentifiant: 1000,
       intervenantId: 100,
       nom: 'Doe',

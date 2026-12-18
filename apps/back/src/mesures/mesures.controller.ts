@@ -20,6 +20,7 @@ import {
 import { toLocalisationCodes } from '@masa/toMasa.mapper';
 import type { Response } from 'express';
 import { MesuresService } from './mesures.service';
+import { OuvrageSearchGuard } from './ouvrageSearch.guard';
 
 @Controller('mesures')
 @UseGuards(MeGuard)
@@ -105,21 +106,23 @@ export class MesuresController {
   }
 
   @Get('ouvrages')
-  @UseGuards(HasUserAccessToOuvragesGuard)
+  @UseGuards(OuvrageSearchGuard)
   async listOuvrages(
     @Req() req: CustomRequest,
     @Query(new ZodValidationPipe(listOuvrages['query'])) query: RouteQuery<typeof listOuvrages>,
   ): Promise<RouteResponse<typeof listOuvrages>> {
-    return this.mesuresService.listOuvrages(req.authorizedSteuCdas!, query.search);
+    const scope = query.scope === 'national' ? 'national' : (req.authorizedSteuCdas ?? []);
+    return this.mesuresService.listOuvrages(scope, query.search);
   }
 
   @Get('systemes-collecte')
-  @UseGuards(HasUserAccessToOuvragesGuard)
+  @UseGuards(OuvrageSearchGuard)
   async listSystemesCollecte(
     @Req() req: CustomRequest,
     @Query(new ZodValidationPipe(listSystemesCollecte['query'])) query: RouteQuery<typeof listSystemesCollecte>,
   ): Promise<RouteResponse<typeof listSystemesCollecte>> {
-    return this.mesuresService.listSystemesCollecte(req.authorizedSclCdas!, query.search);
+    const scope = query.scope === 'national' ? 'national' : (req.authorizedSclCdas ?? []);
+    return this.mesuresService.listSystemesCollecte(scope, query.search);
   }
 
   @Get('points-mesure')

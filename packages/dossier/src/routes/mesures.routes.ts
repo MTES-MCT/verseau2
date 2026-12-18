@@ -62,12 +62,16 @@ export const graphMesures = {
   response: z.array(MesuresGraphItemDtoSchema),
 } as const satisfies RouteDefinition;
 
+const ouvrageSearch = z.string().trim().min(2);
+const ouvrageQuery = z.union([
+  z.object({ scope: z.literal('authorized').optional(), search: ouvrageSearch.optional() }),
+  z.object({ scope: z.literal('national'), search: ouvrageSearch.max(120) }),
+]);
+
 export const listOuvrages = {
   method: 'GET',
   path: '/mesures/ouvrages',
-  query: z.object({
-    search: z.string().trim().min(2).optional(),
-  }),
+  query: ouvrageQuery,
   response: z.array(
     z.object({
       ouvrageDepollutionCode: z.string(),
@@ -79,9 +83,7 @@ export const listOuvrages = {
 export const listSystemesCollecte = {
   method: 'GET',
   path: '/mesures/systemes-collecte',
-  query: z.object({
-    search: z.string().trim().min(2).optional(),
-  }),
+  query: ouvrageQuery,
   response: z.array(
     z.object({
       systemeCollecteCode: z.string(),

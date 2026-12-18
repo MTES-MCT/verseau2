@@ -5,6 +5,7 @@ export interface UserWithDroitsData {
   sub: string;
   email: string;
   orionMail?: string;
+  agCdn?: number;
   agMail?: string | null;
   agNom?: string | null;
   agPrenom?: string | null;
@@ -18,6 +19,7 @@ export interface UserWithDroitsData {
 
 function agContact(data: UserWithDroitsData) {
   return {
+    agCdn: data.agCdn,
     mail: data.agMail === undefined ? data.email : data.agMail,
     nom: data.agNom === undefined ? (data.nom ?? 'Test') : data.agNom,
     prenom: data.agPrenom === undefined ? (data.prenom ?? 'User') : data.agPrenom,
