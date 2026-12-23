@@ -19,11 +19,11 @@ export class XmlParseBudgetError extends Error {
   readonly code = 'XML_PARSE_BUDGET_EXCEEDED';
 }
 
-// The 18.6 MB reference file has 403,492 elements, 21,371 analyses and depth 7.
-const MAX_ELEMENTS = 500_000;
-const MAX_ANALYSES = 50_000;
+// A 70 MiB sample of annual data contains 1,509,442 elements and 69,234 analyses.
+const MAX_ELEMENTS = 2_500_000;
+const MAX_ANALYSES = 150_000;
 const MAX_DEPTH = 64;
-const MAX_TEXT_LENGTH = 10 * 1024 * 1024;
+const MAX_TEXT_LENGTH = 25 * 1024 * 1024;
 const MAX_START_TAG_LENGTH = 16_384;
 
 export async function parseScenarioAssainissementXml(
