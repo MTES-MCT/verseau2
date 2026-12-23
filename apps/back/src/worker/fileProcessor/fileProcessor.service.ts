@@ -8,9 +8,10 @@ import { DepotService } from '@dossier/depot/depot.service';
 import { DroitsDepotService } from '@dossier/depot/droitsDepot.service';
 import { UserService } from '@user/user.service';
 import { S3 } from '@infra/s3/s3';
-import { parseScenarioAssainissementXml, isFluxQualifie, FctAssainissement } from '@lib/parser';
+import { XmlParseBudgetError, isFluxQualifie, FctAssainissement } from '@lib/parser';
+import { parseDepotXml } from '../parseDepotXml';
 import { DepotStep, DepotStatus } from '@lib/dossier';
-import { DepotRightsException } from '@dossier/depot/depotError';
+import { DepotError, DepotRightsException } from '@dossier/depot/depotError';
 import { AsyncTask } from '@worker/asyncTask';
 
 @Injectable()
@@ -33,11 +34,8 @@ export class FileProcessorService implements AsyncTask<FichierDeDepot> {
 
     try {
       this.logger.log(`Depot ${fichierDeDepot.depotId} - Downloading file from S3`);
-      const xmlBuffer = await this.s3.download(fichierDeDepot.filePath);
-      const xmlContent = xmlBuffer.toString('utf8');
-
       this.logger.log(`Depot ${fichierDeDepot.depotId} - Parsing XML`);
-      const parsed = await parseScenarioAssainissementXml(xmlContent);
+      const { parsed } = await parseDepotXml(this.s3, fichierDeDepot.filePath);
       const codes = this.extractAllCodes(parsed);
 
       this.logger.log(`Depot ${fichierDeDepot.depotId} - Checking deposit rights`);
@@ -77,6 +75,14 @@ export class FileProcessorService implements AsyncTask<FichierDeDepot> {
 
       this.logger.log(`Depot ${fichierDeDepot.depotId} - Business control job dispatched successfully`);
     } catch (error: unknown) {
+      if (error instanceof XmlParseBudgetError) {
+        await this.depotService.update(fichierDeDepot.depotId, {
+          status: DepotStatus.REJETE,
+          step: DepotStep.CONTROLE_FAILED,
+          error: DepotError.XML_PARSE_BUDGET_EXCEEDED,
+        });
+        return;
+      }
       // Keep the business processing outcome visible; the worker owns the technical error log.
       this.logger.log(`Depot ${fichierDeDepot.depotId} - Unexpected error during processing`, {
         errorMessage: error instanceof Error ? error.message : String(error),

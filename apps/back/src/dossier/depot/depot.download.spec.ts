@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/unbound-method */
 import { Test } from '@nestjs/testing';
+import { Readable } from 'node:stream';
 import type { INestApplication } from '@nestjs/common';
 import { createMock } from '@golevelup/ts-jest';
 import request from 'supertest';
@@ -61,7 +62,21 @@ describe('user and admin original XML HTTP download gates', () => {
   afterAll(() => app?.close());
   beforeEach(() => {
     jest.clearAllMocks();
-    s3.download.mockResolvedValue(buffer);
+    s3.downloadStream.mockImplementation(() =>
+      Promise.resolve({ stream: Readable.from([buffer]), size: buffer.length }),
+    );
+  });
+
+  it.each(['/depot/dep_1/rapport', '/admin/depot/dep_1/rapport'])('streams a PDF at %s', async (url) => {
+    gateway.findDepotById.mockResolvedValue({ ...depot, rapportPath: 'report.pdf' });
+    const pdf = Buffer.from('%PDF-1.7');
+    s3.downloadStream.mockResolvedValueOnce({ stream: Readable.from([pdf]), size: pdf.length });
+    const response = await request(app.getHttpServer()).get(url).expect(200);
+    expect(response.headers['cache-control']).toBe('private, no-store');
+    expect(response.headers['content-type']).toBe('application/pdf');
+    expect(response.body).toEqual(pdf);
+    expect(s3.downloadStream).toHaveBeenCalledWith('report.pdf', expect.any(AbortSignal));
+    expect(s3.download).not.toHaveBeenCalled();
   });
 
   it.each([undefined, AntivirusStatus.PENDING, AntivirusStatus.INFECTED, AntivirusStatus.ERROR])(
@@ -78,6 +93,7 @@ describe('user and admin original XML HTTP download gates', () => {
         await request(app.getHttpServer()).get(url).expect(403);
       }
       expect(s3.download).not.toHaveBeenCalled();
+      expect(s3.downloadStream).not.toHaveBeenCalled();
     },
   );
 
@@ -139,6 +155,7 @@ describe('user and admin original XML HTTP download gates', () => {
       await request(app.getHttpServer()).get(url).expect(403);
     }
     expect(s3.download).not.toHaveBeenCalled();
+    expect(s3.downloadStream).not.toHaveBeenCalled();
   });
 
   it('uses the saved clean verdict without revalidating the downloaded bytes', async () => {
@@ -147,7 +164,9 @@ describe('user and admin original XML HTTP download gates', () => {
       antivirusAnalysis: cleanAnalysis(depot.id, path),
     });
     const downloaded = Buffer.from('<downloaded/>');
-    s3.download.mockResolvedValue(downloaded);
+    s3.downloadStream.mockImplementation(() =>
+      Promise.resolve({ stream: Readable.from([downloaded]), size: downloaded.length }),
+    );
     for (const url of xmlRoutes) {
       const response = await request(app.getHttpServer()).get(url).expect(200);
       expect(response.text).toBe(downloaded.toString());
@@ -162,5 +181,6 @@ describe('user and admin original XML HTTP download gates', () => {
       await request(app.getHttpServer()).get(url).expect(403);
     }
     expect(s3.download).not.toHaveBeenCalled();
+    expect(s3.downloadStream).not.toHaveBeenCalled();
   });
 });

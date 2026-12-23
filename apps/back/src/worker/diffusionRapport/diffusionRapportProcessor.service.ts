@@ -21,6 +21,8 @@ import type { DiffusionRapportJobData } from '@queue/queue';
 import { Zip } from '@shared/zip/zip';
 import { buildAgenceEauSftpRemotePaths } from './agenceEauSftpNomenclature';
 
+const MAX_EMAIL_PDF_BYTES = 2 * 1024 * 1024;
+
 @Injectable()
 export class DiffusionRapportProcessorService implements AsyncTask<DiffusionRapportJobData> {
   constructor(
@@ -110,16 +112,22 @@ export class DiffusionRapportProcessorService implements AsyncTask<DiffusionRapp
       ? `Rapport du dépôt ${masa.numeroDepotVerseau1}`
       : `Rapport de rejet du dépôt`;
 
+    const attach = pdfBuffer.length <= MAX_EMAIL_PDF_BYTES;
+    if (!attach) {
+      this.logger.warn('PDF exceeds email limit; report remains available on the dashboard', { depotId: depot.id });
+    }
     await this.notificationService.sendEmail<EmailRapportParams>(
       {
         to: [{ email: user.email, name: `${user.prenom} ${user.nom}` }],
-        subject,
-        attachments: [
-          {
-            fileName: `rapport-${depot.id}.pdf`,
-            content: pdfBuffer.toString('base64'),
-          },
-        ],
+        subject: attach ? subject : `${subject} — disponible sur le tableau de bord Verseau`,
+        attachments: attach
+          ? [
+              {
+                fileName: `rapport-${depot.id}.pdf`,
+                content: pdfBuffer.toString('base64'),
+              },
+            ]
+          : undefined,
         depotId: depot.id,
         nomOriginalFichier: depot.nomOriginalFichier,
         ...(masa && {

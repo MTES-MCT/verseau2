@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Post, Query, Req, Param, UseGuards, Res, ForbiddenException } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import { sendDepotDownload } from './depotDownload';
 import { LoggerService } from '@shared/logger/logger.service';
 import { DepotUploadService } from './depotUpload.service';
 import { DroitsDepotService } from './droitsDepot.service';
@@ -144,16 +145,7 @@ export class DepotController {
     @Param(new ZodValidationPipe(downloadRapport['params'])) { id }: RouteParams<typeof downloadRapport>,
     @Res() res: Response,
   ): Promise<void> {
-    const pdfBuffer = await this.depotService.downloadRapport(id);
-    const depot = await this.depotService.findById(id);
-
-    res.set({
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': `attachment; filename=rapport-${depot.id}.pdf`,
-      'Cache-Control': 'private, no-store',
-    });
-
-    res.send(pdfBuffer);
+    await sendDepotDownload(res, (signal) => this.depotService.downloadRapport(id, signal), 'application/pdf');
   }
 
   @Get(':id/xml')
@@ -162,12 +154,6 @@ export class DepotController {
     @Param(new ZodValidationPipe(downloadXml['params'])) { id }: RouteParams<typeof downloadXml>,
     @Res() res: Response,
   ): Promise<void> {
-    const xmlBuffer = await this.depotService.downloadXml(id);
-    const depot = await this.depotService.findById(id);
-
-    res.attachment(depot.nomOriginalFichier);
-    res.type('application/xml');
-    res.set('Cache-Control', 'private, no-store');
-    res.send(xmlBuffer);
+    await sendDepotDownload(res, (signal) => this.depotService.downloadXml(id, signal), 'application/xml');
   }
 }

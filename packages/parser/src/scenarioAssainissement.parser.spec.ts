@@ -1,4 +1,4 @@
-import { addNameTagToXml, parseScenarioAssainissementXml } from './scenarioAssainissement.parser';
+import { addNameTagToXml, parseScenarioAssainissementXml, XmlParseBudgetError } from './scenarioAssainissement.parser';
 import { compliantXml } from './xml/compliant';
 import { compliantXmlWithNomContact } from './xml/compliantWithNomContact';
 import { nonCompliantXml } from './xml/nonCompliantBadStructure';
@@ -6,6 +6,38 @@ import fs from 'fs';
 import path from 'path';
 
 describe('Sandre Parser', () => {
+  it('accepts a 70 MiB stream with the element density of an annual report', async () => {
+    const analysis = `<Analyse>${'<Parameter>1234567890</Parameter>'.repeat(21)}</Analyse>`;
+    const point = `<PointMesure><Prlvt>${analysis.repeat(1_000)}</Prlvt></PointMesure>`;
+    const block = `<OuvrageDepollution>${point}</OuvrageDepollution>`;
+    const open = '<FctAssain>';
+    const close = '</FctAssain>';
+    async function* input() {
+      yield open;
+      for (let i = 0; i < 70; i++) {
+        yield block.padEnd(1024 * 1024 - (i === 0 ? open.length + close.length : 0));
+      }
+      yield close;
+    }
+    const parsed = await parseScenarioAssainissementXml(input());
+    const counts = parsed.ouvrages.map((ouvrage) => ouvrage.pointMesure[0].prelevement[0].analyse.length);
+    expect(counts).toEqual(Array(70).fill(1_000));
+  });
+
+  it.each([
+    ['elements', `<OuvrageDepollution>${'<x/>'.repeat(999)}</OuvrageDepollution>`.repeat(2_500)],
+    ['analyses', '<Analyse/>'.repeat(150_001)],
+    ['depth', '<x>'.repeat(64)],
+    ['unfinished opening tag', `<x a="${'a'.repeat(16_384)}`],
+    ['text and CDATA', `<![CDATA[x]]>${'a'.repeat(25 * 1024 * 1024)}`],
+  ])('stops consuming XML at the %s limit', async (_, body) => {
+    async function* input() {
+      yield `<root>${body}</root>`;
+      throw new Error('Read beyond the budget');
+    }
+    await expect(parseScenarioAssainissementXml(input())).rejects.toThrow(XmlParseBudgetError);
+  });
+
   it('should parse the provided XML correctly', async () => {
     const result = await parseScenarioAssainissementXml(compliantXml);
 

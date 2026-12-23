@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/unbound-method */
 import { Test, TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
+import { Readable } from 'node:stream';
 import { ControleMetierProcessorService } from './controleMetierProcessor.service';
 import { ControleMetierV2Service } from '@dossier/controle/metierv2/controleMetierV2.service';
 import { ControleV1Service } from '@dossier/controle/isov1/controlev1.service';
@@ -49,7 +50,7 @@ describe('ControleMetierProcessorService - sequential dispatch', () => {
 
   beforeEach(async () => {
     mockS3 = {
-      download: jest.fn(),
+      downloadStream: jest.fn(),
     } as unknown as S3;
 
     mockDataSource = {
@@ -94,7 +95,12 @@ describe('ControleMetierProcessorService - sequential dispatch', () => {
 
     service = module.get<ControleMetierProcessorService>(ControleMetierProcessorService);
 
-    (mockS3.download as jest.Mock).mockResolvedValue(Buffer.from('<?xml version="1.0"?><root></root>'));
+    jest.mocked(mockS3.downloadStream).mockImplementation(() =>
+      Promise.resolve({
+        stream: Readable.from([Buffer.from('<root/>')]),
+        size: 7,
+      }),
+    );
   });
 
   describe('when business controls succeed', () => {
