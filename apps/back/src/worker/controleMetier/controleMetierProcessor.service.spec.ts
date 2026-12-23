@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/unbound-method */
 import { Test, TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
+import { Readable } from 'node:stream';
+import { ControleLimitError } from '@dossier/controle/isov1/controle.mapper';
 import { ControleMetierProcessorService } from './controleMetierProcessor.service';
 import { ControleMetierV2Service } from '@dossier/controle/metierv2/controleMetierV2.service';
 import { ControleV1Service } from '@dossier/controle/isov1/controlev1.service';
@@ -36,6 +38,19 @@ describe('ControleMetierProcessorService - sequential dispatch', () => {
   const depotId = 'depot_test_001';
   const filePath = 'test.xml';
 
+  it('rejects control overflows without retry, downstream validation or email', async () => {
+    jest.mocked(mockDataSource.transaction).mockRejectedValueOnce(new ControleLimitError());
+    await service.process({ depotId, filePath, isFinalAttempt: false });
+    expect(mockDepotService.update).toHaveBeenCalledWith(
+      depotId,
+      expect.objectContaining({
+        status: DepotStatus.REJETE,
+        error: DepotError.CONTROLE_LIMIT_EXCEEDED,
+      }),
+    );
+    expect(mockQueueService.send).not.toHaveBeenCalled();
+  });
+
   const aControle = (
     overloads: Partial<{ success: boolean; evenementType: EvenementType }> = {},
   ): {
@@ -49,7 +64,7 @@ describe('ControleMetierProcessorService - sequential dispatch', () => {
 
   beforeEach(async () => {
     mockS3 = {
-      download: jest.fn(),
+      downloadStream: jest.fn(),
     } as unknown as S3;
 
     mockDataSource = {
@@ -94,7 +109,12 @@ describe('ControleMetierProcessorService - sequential dispatch', () => {
 
     service = module.get<ControleMetierProcessorService>(ControleMetierProcessorService);
 
-    (mockS3.download as jest.Mock).mockResolvedValue(Buffer.from('<?xml version="1.0"?><root></root>'));
+    jest.mocked(mockS3.downloadStream).mockImplementation(() =>
+      Promise.resolve({
+        stream: Readable.from([Buffer.from('<root/>')]),
+        size: 7,
+      }),
+    );
   });
 
   describe('when business controls succeed', () => {

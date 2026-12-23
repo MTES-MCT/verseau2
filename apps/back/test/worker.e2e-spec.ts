@@ -187,7 +187,8 @@ describe('Worker Service (e2e)', () => {
         queueMock.reset();
         await fileProcessorService.process(job);
         expect(queueMock.jobs).toEqual([expect.objectContaining({ name: QueueName.controle_metier })]);
-        await expect(app.get(DepotService).downloadXml(depot.id)).resolves.toEqual(Buffer.from('<root/>'));
+        const { stream } = await app.get(DepotService).downloadXml(depot.id);
+        await expect(stream.toArray()).resolves.toEqual([Buffer.from('<root/>')]);
       } finally {
         configSpy.mockRestore();
         scanSpy.mockRestore();

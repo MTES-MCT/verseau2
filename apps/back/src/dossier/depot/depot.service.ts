@@ -79,21 +79,21 @@ export class DepotService {
     return updatedDepot !== null;
   }
 
-  async downloadRapport(depotId: string): Promise<Buffer> {
+  async downloadRapport(depotId: string, signal?: AbortSignal) {
     const depot = await this.findById(depotId);
 
     if (!depot.rapportPath) {
       throw new NotFoundException(`Rapport not found for depot: ${depotId}`);
     }
     try {
-      return await this.s3.download(depot.rapportPath);
+      return { ...(await this.s3.downloadStream(depot.rapportPath, signal)), filename: `rapport-${depot.id}.pdf` };
     } catch (error) {
       this.logger.error(`Failed to download rapport for depot ${depotId} from path ${depot.rapportPath}`, error);
       throw new NotFoundException(`Rapport not found in storage for depot: ${depotId}`);
     }
   }
 
-  async downloadXml(depotId: string): Promise<Buffer> {
+  async downloadXml(depotId: string, signal?: AbortSignal) {
     const depot = await this.findById(depotId);
 
     if (!canDownloadAnalyzedXml(depot.path, depot.antivirusAnalysis)) {
@@ -105,7 +105,7 @@ export class DepotService {
     }
 
     try {
-      return await this.s3.download(depot.path);
+      return { ...(await this.s3.downloadStream(depot.path, signal)), filename: depot.nomOriginalFichier };
     } catch {
       this.logger.warn('XML download refused or unavailable', { depotId });
       throw new NotFoundException(`XML file not found in storage for depot: ${depotId}`);

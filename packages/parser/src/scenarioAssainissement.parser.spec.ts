@@ -1,4 +1,4 @@
-import { addNameTagToXml, parseScenarioAssainissementXml } from './scenarioAssainissement.parser';
+import { addNameTagToXml, parseScenarioAssainissementXml, XmlParseBudgetError } from './scenarioAssainissement.parser';
 import { compliantXml } from './xml/compliant';
 import { compliantXmlWithNomContact } from './xml/compliantWithNomContact';
 import { nonCompliantXml } from './xml/nonCompliantBadStructure';
@@ -6,6 +6,20 @@ import fs from 'fs';
 import path from 'path';
 
 describe('Sandre Parser', () => {
+  it.each([
+    ['elements', '<x/>'.repeat(500_000)],
+    ['analyses', '<Analyse/>'.repeat(50_001)],
+    ['depth', '<x>'.repeat(64)],
+    ['unfinished opening tag', `<x a="${'a'.repeat(16_384)}`],
+    ['text and CDATA', `<![CDATA[x]]>${'a'.repeat(10 * 1024 * 1024)}`],
+  ])('stops consuming XML at the %s limit', async (_, body) => {
+    async function* input() {
+      yield `<root>${body}</root>`;
+      throw new Error('Read beyond the budget');
+    }
+    await expect(parseScenarioAssainissementXml(input())).rejects.toThrow(XmlParseBudgetError);
+  });
+
   it('should parse the provided XML correctly', async () => {
     const result = await parseScenarioAssainissementXml(compliantXml);
 

@@ -18,7 +18,7 @@ export class ControleRepository extends Repository<ControleEntity> implements Co
   async createControles(controles: CreateControleModel[], manager?: EntityManager): Promise<ControleModel[]> {
     const m = manager || this.manager;
     const newControles = m.create(ControleEntity, controles);
-    const savedControles = await m.save(newControles);
+    const savedControles = await m.save(newControles, { chunk: 500 });
     return [...savedControles];
   }
 

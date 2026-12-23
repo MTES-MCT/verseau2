@@ -2,7 +2,9 @@ import { Inject, Injectable } from '@nestjs/common';
 import { LoggerService } from '@shared/logger/logger.service';
 import { S3 } from '@s3/s3';
 import { AsyncTask } from '@worker/asyncTask';
-import { parseScenarioAssainissementXml } from '@lib/parser';
+import { XmlParseBudgetError } from '@lib/parser';
+import { parseDepotXml } from '../parseDepotXml';
+import { ControleLimitError } from '@dossier/controle/isov1/controle.mapper';
 import { ControleMetierV2Service } from '@dossier/controle/metierv2/controleMetierV2.service';
 import { ControleV1Service } from '@dossier/controle/isov1/controlev1.service';
 import { DepotService } from '@dossier/depot/depot.service';
@@ -51,12 +53,10 @@ export class ControleMetierProcessorService implements AsyncTask<ControleMetierJ
 
     try {
       this.logger.log(`Depot ${depotId} - Downloading file for Business controls (V1 & V2)`, filePath);
-      const file = await this.s3.download(filePath);
+      const { parsed: xmlObj, size } = await parseDepotXml(this.s3, filePath);
       this.logger.log(`Depot ${depotId} - File downloaded for Business controls`, {
-        fileSize: `${Math.round((file.length / 1024 / 1024) * 100) / 100} MB`,
+        fileSize: `${Math.round((size / 1024 / 1024) * 100) / 100} MB`,
       });
-
-      const xmlObj = await parseScenarioAssainissementXml(file.toString());
 
       this.logger.log(`Depot ${depotId} - Controles Métier (V1 & V2) en cours (Transactional)`);
 
@@ -108,6 +108,18 @@ export class ControleMetierProcessorService implements AsyncTask<ControleMetierJ
         });
       }
     } catch (error) {
+      if (error instanceof XmlParseBudgetError || error instanceof ControleLimitError) {
+        await this.depotService.update(depotId, {
+          status: DepotStatus.REJETE,
+          step: DepotStep.CONTROLE_FAILED,
+          controleStatus: ControleStatus.FAILED,
+          error:
+            error instanceof XmlParseBudgetError
+              ? DepotError.XML_PARSE_BUDGET_EXCEEDED
+              : DepotError.CONTROLE_LIMIT_EXCEEDED,
+        });
+        return;
+      }
       this.logger.error(`Depot ${depotId} - Controles Métier failed`, error);
 
       if (!isFinalAttempt) {

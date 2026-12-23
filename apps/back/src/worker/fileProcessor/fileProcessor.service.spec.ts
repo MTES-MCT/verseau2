@@ -11,6 +11,7 @@ import { LoggerService } from '@shared/logger/logger.service';
 import { QueueName, type Queue } from '@queue/queue';
 import { FileProcessorService } from './fileProcessor.service';
 import * as parser from '@lib/parser';
+import { Readable } from 'node:stream';
 
 jest.mock('@lib/parser', () => {
   const actual = jest.requireActual<typeof import('@lib/parser')>('@lib/parser');
@@ -27,7 +28,7 @@ describe('FileProcessorService', () => {
     const depots = createMock<DepotService>();
     depots.startFileProcessing.mockResolvedValue(true);
     const s3 = createMock<S3>();
-    s3.download.mockResolvedValue(buffer);
+    s3.downloadStream.mockResolvedValue({ stream: Readable.from([buffer]), size: buffer.length });
     const rights = createMock<DroitsDepotService>();
     const users = createMock<UserService>();
     users.findById.mockResolvedValue(createMock<UserModel>({ sub: 'sub1' }));
@@ -41,16 +42,16 @@ describe('FileProcessorService', () => {
 
   it('marks the depot in progress before downloading and dispatches only business controls', async () => {
     const s = setup();
-    s.s3.download.mockImplementation(() => {
+    s.s3.downloadStream.mockImplementation(() => {
       expect(s.depots.startFileProcessing).toHaveBeenCalledWith(job.depotId, job.filePath);
-      return Promise.resolve(buffer);
+      return Promise.resolve({ stream: Readable.from([buffer]), size: buffer.length });
     });
 
     await s.service.process(job);
 
-    expect(s.s3.download).toHaveBeenCalledWith(job.filePath);
-    expect(s.s3.downloadStream).not.toHaveBeenCalled();
-    expect(parser.parseScenarioAssainissementXml).toHaveBeenCalledWith(buffer.toString('utf8'));
+    expect(s.s3.downloadStream).toHaveBeenCalledWith(job.filePath);
+    expect(s.s3.download).not.toHaveBeenCalled();
+    expect(parser.parseScenarioAssainissementXml).toHaveBeenCalledWith(expect.any(Readable));
     expect(s.users.findById).toHaveBeenCalledWith(job.utilisateur.id);
     expect(s.rights.validateDroits).toHaveBeenCalledWith('sub1', [], [], false);
     expect(s.queue.send).toHaveBeenCalledTimes(1);
@@ -61,10 +62,26 @@ describe('FileProcessorService', () => {
     expect(s.depots.update).not.toHaveBeenCalled();
   });
 
+  it('closes the stream and permanently rejects excessive XML before further jobs', async () => {
+    const s = setup();
+    const xml = '<a>'.repeat(65);
+    const stream = Readable.from([Buffer.from(xml)]);
+    s.s3.downloadStream.mockResolvedValue({ stream, size: xml.length });
+    await s.service.process(job);
+    expect(stream.destroyed).toBe(true);
+    expect(s.depots.update).toHaveBeenCalledWith(job.depotId, {
+      status: DepotStatus.REJETE,
+      step: DepotStep.CONTROLE_FAILED,
+      error: DepotError.XML_PARSE_BUDGET_EXCEEDED,
+    });
+    expect(s.queue.send).not.toHaveBeenCalled();
+  });
+
   it('does not read or parse a file if its handoff was invalidated before processing began', async () => {
     const s = setup();
     s.depots.startFileProcessing.mockResolvedValue(false);
     await s.service.process(job);
+    expect(s.s3.downloadStream).not.toHaveBeenCalled();
     expect(s.s3.download).not.toHaveBeenCalled();
     expect(parser.parseScenarioAssainissementXml).not.toHaveBeenCalled();
     expect(s.queue.send).not.toHaveBeenCalled();
@@ -117,7 +134,7 @@ describe('FileProcessorService', () => {
       const error = new Error(`${phase} unavailable`);
       switch (phase) {
         case 'download':
-          s.s3.download.mockRejectedValueOnce(error);
+          s.s3.downloadStream.mockRejectedValueOnce(error);
           break;
         case 'parse':
           jest.mocked(parser.parseScenarioAssainissementXml).mockRejectedValueOnce(error);

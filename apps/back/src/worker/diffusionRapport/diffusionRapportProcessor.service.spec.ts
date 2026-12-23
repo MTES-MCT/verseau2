@@ -196,6 +196,15 @@ describe('DiffusionRapportProcessorService', () => {
     );
   });
 
+  it('keeps large reports out of the email queue while preserving dashboard access', async () => {
+    pdfGenerator.generateReport.mockResolvedValue(Buffer.alloc(2 * 1024 * 1024 + 1));
+    await service.process({ depotId: 'dep_1', destinataires: [RapportDestinataire.DEPOSANT] });
+    expect(s3.upload).toHaveBeenCalled();
+    const [params] = notificationGateway.sendEmail.mock.calls[0];
+    expect(params).toHaveProperty('attachments', undefined);
+    expect(params).toHaveProperty('subject', expect.stringContaining('tableau de bord'));
+  });
+
   it('logs the failed report processing at log level and leaves the technical error to the worker', async () => {
     const error = new Error('PDF generation failed');
     pdfGenerator.generateReport.mockRejectedValue(error);

@@ -15,9 +15,35 @@ import {
   ValeurCaracteristiqueRejet,
 } from './scenarioAssainissement';
 
+export class XmlParseBudgetError extends Error {
+  readonly code = 'XML_PARSE_BUDGET_EXCEEDED';
+}
+
+// The 18.6 MB reference file has 403,492 elements, 21,371 analyses and depth 7.
+const MAX_ELEMENTS = 500_000;
+const MAX_ANALYSES = 50_000;
+const MAX_DEPTH = 64;
+const MAX_TEXT_LENGTH = 10 * 1024 * 1024;
+const MAX_START_TAG_LENGTH = 16_384;
+
 export async function parseScenarioAssainissementXml(
   xmlInput: string | AsyncIterable<string>,
 ): Promise<FctAssainissement> {
+  let elements = 0;
+  let analyses = 0;
+  let textLength = 0;
+  let readingStartTag = false;
+  function checkStartTag() {
+    if (readingStartTag && parser.position - parser.startTagPosition + 1 > MAX_START_TAG_LENGTH) {
+      throw new XmlParseBudgetError('XML opening tag too long');
+    }
+  }
+  function countText(text: string) {
+    textLength += text.length;
+    if (textLength > MAX_TEXT_LENGTH) {
+      throw new XmlParseBudgetError('Too much XML text');
+    }
+  }
   const parser = sax.parser(true, {
     trim: true,
     normalize: true,
@@ -35,8 +61,20 @@ export async function parseScenarioAssainissementXml(
   let root: any = {};
   stack.push(root);
 
+  parser.onopentagstart = () => {
+    readingStartTag = true;
+    if (++elements > MAX_ELEMENTS || stack.length > MAX_DEPTH) {
+      throw new XmlParseBudgetError('XML element count or depth exceeded');
+    }
+  };
+  parser.oncdata = countText;
   parser.onopentag = (node: sax.QualifiedTag) => {
+    checkStartTag();
+    readingStartTag = false;
     const tagName = node.local;
+    if (tagName === SandreTags.Analyse && ++analyses > MAX_ANALYSES) {
+      throw new XmlParseBudgetError('Too many XML analyses');
+    }
     const newObj: any = {};
 
     const parent = stack[stack.length - 1];
@@ -63,6 +101,7 @@ export async function parseScenarioAssainissementXml(
   };
 
   parser.ontext = (text) => {
+    countText(text);
     const current = stack[stack.length - 1];
     if (current) {
       if (!current._text) current._text = '';
@@ -121,11 +160,19 @@ export async function parseScenarioAssainissementXml(
     throw err;
   };
 
+  // sax checks token buffer lengths between writes, including for string inputs.
+  const write = (chunk: string) => {
+    const size = 4096;
+    for (let offset = 0; offset < chunk.length; offset += size) {
+      parser.write(chunk.slice(offset, offset + size));
+      checkStartTag();
+    }
+  };
   if (typeof xmlInput === 'string') {
-    parser.write(xmlInput);
+    write(xmlInput);
   } else {
     for await (const chunk of xmlInput) {
-      parser.write(chunk);
+      write(chunk);
     }
   }
   parser.close();

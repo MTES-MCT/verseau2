@@ -1,5 +1,6 @@
 import { Controller, Get, Param, Res, UseGuards } from '@nestjs/common';
 import { DepotService } from './depot.service';
+import { sendDepotDownload } from './depotDownload';
 import type { Response } from 'express';
 import { IsAdminGuard } from '@authentication/isAdmin.guard';
 import type { RouteParams, RouteResponse } from '@lib/dossier';
@@ -24,16 +25,7 @@ export class DepotAdminController {
     @Param(new ZodValidationPipe(downloadAdminRapport['params'])) { id }: RouteParams<typeof downloadAdminRapport>,
     @Res() res: Response,
   ): Promise<void> {
-    const pdfBuffer = await this.depotService.downloadRapport(id);
-    const depot = await this.depotService.findById(id);
-
-    res.set({
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': `attachment; filename=rapport-${depot.id}.pdf`,
-      'Cache-Control': 'private, no-store',
-    });
-
-    res.send(pdfBuffer);
+    await sendDepotDownload(res, (signal) => this.depotService.downloadRapport(id, signal), 'application/pdf');
   }
 
   @Get(':id/xml')
@@ -41,12 +33,6 @@ export class DepotAdminController {
     @Param(new ZodValidationPipe(downloadAdminXml['params'])) { id }: RouteParams<typeof downloadAdminXml>,
     @Res() res: Response,
   ): Promise<void> {
-    const xmlBuffer = await this.depotService.downloadXml(id);
-    const depot = await this.depotService.findById(id);
-
-    res.attachment(depot.nomOriginalFichier);
-    res.type('application/xml');
-    res.set('Cache-Control', 'private, no-store');
-    res.send(xmlBuffer);
+    await sendDepotDownload(res, (signal) => this.depotService.downloadXml(id, signal), 'application/xml');
   }
 }
