@@ -16,9 +16,9 @@ describe('DepotResourceLimits migration', () => {
       await db.query(`CREATE TYPE depot_error_enum AS ENUM ('XML_INVALID')`);
       await db.query('CREATE TABLE depot (created_at timestamptz, error depot_error_enum)');
       await db.runMigrations();
-      await db.query(`INSERT INTO depot (error) VALUES ('XML_PARSE_BUDGET_EXCEEDED'), ('CONTROLE_LIMIT_EXCEEDED')`);
+      await db.query(`INSERT INTO depot (error) VALUES ('XML_PARSE_BUDGET_EXCEEDED')`);
       await db.undoLastMigration();
-      expect(await db.query('SELECT error FROM depot')).toHaveLength(2);
+      expect(await db.query('SELECT error FROM depot')).toEqual([{ error: 'XML_PARSE_BUDGET_EXCEEDED' }]);
       await expect(db.runMigrations()).resolves.toHaveLength(1);
     } finally {
       await db.destroy();

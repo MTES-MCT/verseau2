@@ -4,7 +4,6 @@ import { S3 } from '@s3/s3';
 import { AsyncTask } from '@worker/asyncTask';
 import { XmlParseBudgetError } from '@lib/parser';
 import { parseDepotXml } from '../parseDepotXml';
-import { ControleLimitError } from '@dossier/controle/isov1/controle.mapper';
 import { ControleMetierV2Service } from '@dossier/controle/metierv2/controleMetierV2.service';
 import { ControleV1Service } from '@dossier/controle/isov1/controlev1.service';
 import { DepotService } from '@dossier/depot/depot.service';
@@ -108,15 +107,12 @@ export class ControleMetierProcessorService implements AsyncTask<ControleMetierJ
         });
       }
     } catch (error) {
-      if (error instanceof XmlParseBudgetError || error instanceof ControleLimitError) {
+      if (error instanceof XmlParseBudgetError) {
         await this.depotService.update(depotId, {
           status: DepotStatus.REJETE,
           step: DepotStep.CONTROLE_FAILED,
           controleStatus: ControleStatus.FAILED,
-          error:
-            error instanceof XmlParseBudgetError
-              ? DepotError.XML_PARSE_BUDGET_EXCEEDED
-              : DepotError.CONTROLE_LIMIT_EXCEEDED,
+          error: DepotError.XML_PARSE_BUDGET_EXCEEDED,
         });
         return;
       }
